@@ -1,4 +1,4 @@
-# Trigger-3 v1.3 (A+ + 2PM Trend) live signal bot (NIFTY 50, 15-min) -> Telegram
+# Trigger-3 v1.5 (A+ + 1PM Trend + option chain logger) live signal bot (NIFTY 50, 15-min) -> Telegram
 # Data: Angel One SmartAPI (free). Does NOT place any orders.
 import configparser, os, sys, time, datetime as dt, traceback
 import requests, pyotp
@@ -24,11 +24,14 @@ TMODE = os.environ.get("TEST", "").strip().lower()
 TEST = TMODE == "yes"
 REPLAY = TMODE == "replay"
 BACKTEST = TMODE == "backtest"
+OPTBACK = TMODE == "optback"
 SCHED = os.environ.get("SCHED", "").strip()
 # cloud runs in 2 parts: part 1 till 12:40, part 2 from 12:40 (GitHub max job time)
 RESP_START, END_HHMM = (1240, 1535) if (SCHED.startswith("47 6") or TMODE == "p2") else ((0, 1240) if (SCHED or TMODE == "p1") else (0, 1535))
 START_HHMM, LAST_HHMM = 930, 1300
-PM_MOVE = 0.004   # 2PM Trend: NIFTY must be 0.4% away from day open at 14:00
+PM_MOVE = 0.004   # Midday Trend: NIFTY must be 0.4% away from day open
+PM_TIME = 1300    # check candle close time (was 1400)
+PM_SL = 90.0      # SL / breakeven points for the midday trade (was 65)
 
 def now():
     return dt.datetime.now(IST)
@@ -153,6 +156,65 @@ def opt_ltp(obj, r):
     except Exception:
         return None
 
+# ---------------- option chain logger (data only - trading logic-a thodaathu) ----------------
+CHAIN_DIR = "data"
+_chain_done = set()
+_CHAIN_TAG = []
+
+def log_chain(obj, t_now):
+    """Every 5 min: NIFTY spot, INDIA VIX and option chain (ATM +-600, nearest 2 expiries) -> data/chain_YYYY-MM-DD.csv"""
+    key = hm(t_now) // 5 * 5 if t_now.minute % 5 else hm(t_now)
+    if t_now.minute % 5 != 0 or key in _chain_done:
+        return
+    _chain_done.add(key)
+    try:
+        spot = ltp(obj)
+        if spot is None:
+            return
+        vix = None
+        try:
+            vix = float(obj.ltpData("NSE", "India VIX", "99926017")["data"]["ltp"])
+        except Exception:
+            pass
+        today = t_now.date()
+        atm = round(spot / 50) * 50
+        rows = []
+        for r in load_scrips():
+            try:
+                exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
+                k = float(r["strike"]) / 100
+                if exp >= today and abs(k - atm) <= 600:
+                    rows.append((exp, k, r["symbol"][-2:], r["token"], r["symbol"]))
+            except Exception:
+                continue
+        exps = sorted({x[0] for x in rows})[:2]
+        rows = [x for x in rows if x[0] in exps]
+        info = {x[3]: x for x in rows}
+        toks = list(info)
+        out = []
+        for i in range(0, len(toks), 50):
+            res = obj.getMarketData("FULL", {"NFO": toks[i:i + 50]})
+            for q in ((res or {}).get("data") or {}).get("fetched") or []:
+                x = info.get(str(q.get("symbolToken")))
+                if not x:
+                    continue
+                dep = q.get("depth") or {}
+                bid = (dep.get("buy") or [{}])[0].get("price")
+                ask = (dep.get("sell") or [{}])[0].get("price")
+                out.append([t_now.strftime("%Y-%m-%d %H:%M"), spot, vix, x[0].isoformat(), x[1], x[2], q.get("ltp"), bid, ask,
+                            q.get("tradeVolume"), q.get("opnInterest"), x[4]])
+            time.sleep(0.5)
+        if out:
+            os.makedirs(CHAIN_DIR, exist_ok=True)
+            if not _CHAIN_TAG:
+                _CHAIN_TAG.append(t_now.strftime("%H%M"))
+            f = os.path.join(CHAIN_DIR, f"chain_{today.isoformat()}_{_CHAIN_TAG[0]}.csv")
+            new = not os.path.exists(f)
+            pd.DataFrame(out, columns=["time", "spot", "vix", "expiry", "strike", "type", "ltp", "bid", "ask", "volume", "oi", "symbol"]).to_csv(f, mode="a", header=new, index=False)
+            log(f"chain saved {len(out)} rows")
+    except Exception as e:
+        log("chain log error " + repr(e)[:200])
+
 # ---------------- Trigger-3 logic (same rules as the Pine script) ----------------
 def features(m15, daily):
     d = m15.copy().reset_index(drop=True)
@@ -246,7 +308,7 @@ def replay_today(d, today):
     return s
 
 def pm_today(d, today):
-    """2PM Trend: only used on days with no A+ trade. 14:00 candle close, move from day open over 0.4% and same side of day average -> trade. SL/BE same as Trigger-3, exit 15:15."""
+    """1PM Trend: only used on days with no A+ trade. 14:00 candle close, move from day open over 0.4% and same side of day average -> trade. SL/BE same as Trigger-3, exit 15:15."""
     s = dict(traded=False, dir=0, entry=None, stop=None, be=False, exited=False, exit_px=None,
              reason="", entry_time=None, exit_time=None, be_time=None, best=0.0, move=0.0)
     t = d[d.date == today]
@@ -260,16 +322,16 @@ def pm_today(d, today):
             else:
                 fav = (r.h - s["entry"]) if s["dir"] == 1 else (s["entry"] - r.l)
                 s["best"] = max(s["best"], fav)
-                if not s["be"] and s["best"] >= SL:
+                if not s["be"] and s["best"] >= PM_SL:
                     s.update(stop=s["entry"], be=True, be_time=r.ct)
             if not s["exited"] and r.hhmm >= 1515:
                 s.update(exited=True, exit_px=r.c, reason="3:15", exit_time=r.ct)
-        if not s["traded"] and r.hhmm == 1400 and not pd.isna(r.vw):
+        if not s["traded"] and r.hhmm == PM_TIME and not pd.isna(r.vw):
             mv = r.c / r.dOpen - 1
             if abs(mv) > PM_MOVE:
                 dr = 1 if mv > 0 else -1
                 if (r.c - r.vw) * dr > 0:
-                    s.update(traded=True, dir=dr, entry=r.c, stop=r.c - dr * SL, entry_time=r.ct, move=mv)
+                    s.update(traded=True, dir=dr, entry=r.c, stop=r.c - dr * PM_SL, entry_time=r.ct, move=mv)
     return s
 
 def deep_strike(entry, dr):
@@ -351,6 +413,44 @@ def main():
         ot = f"{bo[1]['symbol']} = Rs {opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
         tg(f"✅ Bot connected!\nAngel login OK, NIFTY LTP: {p}\nOption check: {ot}\nTelegram chat id: {tg_chat_id()}")
         return
+    if OPTBACK:
+        # one-time: past 5-min candles of currently live NIFTY options -> data/optback_<date>.csv
+        spot = ltp(obj) or 25000
+        today = now().date()
+        atm = round(spot / 100) * 100
+        sc = []
+        for r in load_scrips():
+            try:
+                exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
+                k = float(r["strike"]) / 100
+                if exp >= today and abs(k - atm) <= 1000 and k % 100 == 0:
+                    sc.append((exp, k, r["symbol"][-2:], r["token"]))
+            except Exception:
+                continue
+        exps = sorted({x[0] for x in sc})[:6]
+        sc = [x for x in sc if x[0] in exps]
+        tg(f"Option data download start: {len(sc)} contracts, expiry {exps[0]:%d %b} - {exps[-1]:%d %b}. (15-30 nimisham)")
+        end = now(); start = end - dt.timedelta(days=95)
+        out = []
+        for n, (exp, k, typ, tok) in enumerate(sc):
+            p = {"exchange": "NFO", "symboltoken": tok, "interval": "FIVE_MINUTE",
+                 "fromdate": start.strftime("%Y-%m-%d 09:00"), "todate": end.strftime("%Y-%m-%d %H:%M")}
+            for tr in range(3):
+                try:
+                    r = obj.getCandleData(p)
+                    for c in (r or {}).get("data") or []:
+                        out.append([c[0], exp.isoformat(), k, typ] + list(c[1:6]))
+                    break
+                except Exception as e:
+                    log(f"optback retry {tok}: {repr(e)[:150]}"); time.sleep(5)
+            time.sleep(0.4)
+            if n % 50 == 0:
+                log(f"optback {n}/{len(sc)} rows {len(out)}")
+        os.makedirs("data", exist_ok=True)
+        pd.DataFrame(out, columns=["time", "expiry", "strike", "type", "o", "h", "l", "c", "v"]).to_csv(f"data/optback_{today.isoformat()}.csv", index=False)
+        days_n = len({str(x[0])[:10] for x in out})
+        tg(f"✅ Option data download mudinjathu: {len(out)} rows, {days_n} naal. GitHub repo data/ folder-la irukku.")
+        return
     if BACKTEST:
         end = now()
         start = dt.datetime(2024, 11, 1, 9, 0, tzinfo=IST)
@@ -365,9 +465,9 @@ def main():
         t = run_bt(d, days, 0)
         txt, g = bt_report(t[t.kind == "A+"], f"BACKTEST 1) A+ only\nSL {SL:.0f}, 1 lot = 65, 250-ITM option estimate")
         tg(txt)
-        txt, g = bt_report(t[t.kind == "2PM"], f"BACKTEST 2) 2PM Trend only (A+ illatha naal)\nSL {SL:.0f}, 1 lot = 65, 250-ITM option estimate")
+        txt, g = bt_report(t[t.kind == "2PM"], f"BACKTEST 2) 1PM Trend only (A+ illatha naal)\nSL {SL:.0f}, 1 lot = 65, 250-ITM option estimate")
         tg(txt)
-        txt, g = bt_report(t[t.kind != "Normal"], f"BACKTEST 3) COMBINED: A+ + 2PM Trend\nSL {SL:.0f}, 1 lot = 65, 250-ITM option estimate")
+        txt, g = bt_report(t[t.kind != "Normal"], f"BACKTEST 3) COMBINED: A+ + 1PM Trend\nSL {SL:.0f}, 1 lot = 65, 250-ITM option estimate")
         tg(txt)
         t.to_csv(os.path.join(HERE, "backtest.csv"), index=False)
         return
@@ -386,9 +486,9 @@ def main():
             p = pm_today(d, day)
             if p["traded"]:
                 pp = (p["exit_px"] - p["entry"]) * p["dir"] if p["exited"] else 0
-                tg(f"REPLAY 2PM Trend {day:%d %b}: {'BUY' if p['dir'] == 1 else 'SELL'} at {p['entry']:.1f} (move {p['move'] * 100:+.2f}%)\nExit: {p['reason']} at {p['exit_px']:.1f}  |  {pp:+.1f} points")
+                tg(f"REPLAY 1PM Trend {day:%d %b}: {'BUY' if p['dir'] == 1 else 'SELL'} at {p['entry']:.1f} (move {p['move'] * 100:+.2f}%)\nExit: {p['reason']} at {p['exit_px']:.1f}  |  {pp:+.1f} points")
             else:
-                tg(f"REPLAY 2PM Trend {day:%d %b}: signal illa.")
+                tg(f"REPLAY 1PM Trend {day:%d %b}: signal illa.")
         return
     today = now().date()
     load_scrips()
@@ -398,7 +498,7 @@ def main():
     if (daily.t.dt.date == today).sum() == 0:
         daily = pd.concat([daily, pd.DataFrame([{"t": pd.Timestamp(now()).normalize(), "o": np.nan, "h": np.nan, "l": np.nan, "c": np.nan}])], ignore_index=True)
     if RESP_START == 0:
-        tg(f"Trigger-3 bot START ({today:%d %b})\nSL {SL:.0f} | BE +{SL:.0f} | 9:30-1:00 entry | 3:15 exit\n+ 2PM Trend (A+ illatha naal mattum, 2:00 PM)\nSignal vandha inga message varum.")
+        tg(f"Trigger-3 bot START ({today:%d %b})\nSL {SL:.0f} | BE +{SL:.0f} | 9:30-1:00 entry | 3:15 exit\n+ 1PM Trend (A+ illatha naal mattum, 1:00 PM, SL 90)\nSignal vandha inga message varum.")
     sent = set()
     def fresh(t):  # announce only events in this run's time slot
         return t is None or hm(t) >= RESP_START
@@ -475,7 +575,7 @@ def main():
                         ol = f"\nOption: Rs {opt['px']} -> Rs {op}  =  Rs {(op - opt['px']) * 65:+.0f} (1 lot)"
                     elif op:
                         ol = f"\nOption price ippo: Rs {op}"
-                    tg(f"⏹ EXIT ({why})\nNIFTY {s['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu." + ("\nInnaikku trade mudinjathu." if s["aplus"] else "\n(2PM Trend-ku 2 manikku check pannuven.)"))
+                    tg(f"⏹ EXIT ({why})\nNIFTY {s['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu." + ("\nInnaikku trade mudinjathu." if s["aplus"] else "\n(A+ illa - 1PM Trend message-a paarunga.)"))
             if s["traded"] and not s["exited"] and hm(t_now) >= 1515 and "exit" not in sent:
                 sent.add("exit")
                 pts = ((px or s["entry"]) - s["entry"]) * s["dir"]
@@ -489,9 +589,9 @@ def main():
             if not s["traded"] and hm(t_now) >= 1300 and "nosig" not in sent:
                 sent.add("nosig")
                 if RESP_START == 0 or hm(t_now) >= RESP_START:
-                    tg("Innaikku 1 manikku munnadi signal varala. 2PM Trend-ku 2 manikku check pannuven.")
-            # ---------- 2PM Trend (only when no A+ trade today) ----------
-            if not (s["traded"] and s["aplus"]) and hm(t_now) >= 1400:
+                    tg("Innaikku 1 manikku munnadi signal varala. 1PM Trend-ku 1 manikku check pannuven.")
+            # ---------- 1PM Trend (only when no A+ trade today) ----------
+            if not (s["traded"] and s["aplus"]) and hm(t_now) >= PM_TIME:
                 p = pm_today(d, today)
                 if p["dir"] != 0 and not p["exited"] and lo_live is not None:
                     if (p["dir"] == 1 and p["stop"] >= lo_live) or (p["dir"] == -1 and hi_live >= p["stop"]):
@@ -506,11 +606,11 @@ def main():
                         side = "BUY  ->  CE vaangu" if p["dir"] == 1 else "SELL  ->  PE vaangu"
                         oname = f"NIFTY {pmopt['exp']:%d %b} {k} {typ}" if pmopt else f"NIFTY {k} {typ}"
                         oprice = f"\nOption price ippo: Rs {pmopt['px']}" if pmopt.get("px") else ""
-                        tg(f"🕑 2PM TREND {side}\nNIFTY day open-la irundhu {p['move'] * 100:+.2f}%\nNIFTY entry: {p['entry']:.1f}\nOption: {oname} (deep ITM){oprice}\nSL (NIFTY): {p['stop']:.1f}\nExit 3:15. NIFTY SL-a thottaa option-a vithudu.")
+                        tg(f"🕑 1PM TREND {side}\nNIFTY day open-la irundhu {p['move'] * 100:+.2f}%\nNIFTY entry: {p['entry']:.1f}\nOption: {oname} (deep ITM){oprice}\nSL (NIFTY): {p['stop']:.1f}\nExit 3:15. NIFTY SL-a thottaa option-a vithudu.")
                 if p["be"] and "pm_be" not in sent and "pm_exit" not in sent:
                     sent.add("pm_be")
                     if fresh(p["be_time"]) and not p["exited"]:
-                        tg(f"✅ 2PM Trend: +{SL:.0f} points vanthuduchu. SL ippo entry {p['entry']:.1f} (breakeven).")
+                        tg(f"✅ 1PM Trend: +{PM_SL:.0f} points vanthuduchu. SL ippo entry {p['entry']:.1f} (breakeven).")
                 if p["exited"] and "pm_exit" not in sent:
                     sent.add("pm_exit")
                     if fresh(p["exit_time"]):
@@ -518,16 +618,18 @@ def main():
                         why = {"SL": "SL hit", "BE": "Breakeven exit", "3:15": "3:15 exit"}[p["reason"]]
                         op = opt_ltp(obj, pmopt["r"]) if pmopt else None
                         ol = f"\nOption: Rs {pmopt['px']} -> Rs {op}  =  Rs {(op - pmopt['px']) * 65:+.0f} (1 lot)" if (op and pmopt.get("px")) else ""
-                        tg(f"⏹ 2PM TREND EXIT ({why})\nNIFTY {p['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
+                        tg(f"⏹ 1PM TREND EXIT ({why})\nNIFTY {p['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
                 if p["traded"] and not p["exited"] and hm(t_now) >= 1515 and "pm_exit" not in sent:
                     sent.add("pm_exit")
                     pts = ((px or p["entry"]) - p["entry"]) * p["dir"]
                     op = opt_ltp(obj, pmopt["r"]) if pmopt else None
                     ol = f"\nOption: Rs {pmopt['px']} -> Rs {op}  =  Rs {(op - pmopt['px']) * 65:+.0f} (1 lot)" if (op and pmopt.get("px")) else ""
-                    tg(f"⏹ 2PM TREND 3:15 EXIT\nNIFTY {px}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
-                if not p["traded"] and hm(t_now) >= 1405 and "pm_none" not in sent:
+                    tg(f"⏹ 1PM TREND 3:15 EXIT\nNIFTY {px}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
+                if not p["traded"] and hm(t_now) >= PM_TIME + 5 and "pm_none" not in sent:
                     sent.add("pm_none")
-                    tg(f"2PM Trend: NIFTY day open-la irundhu {(d[d.date == today].c.iloc[-1] / d[d.date == today].dOpen.iloc[-1] - 1) * 100:+.2f}% thaan. Trend illa, trade illa.")
+                    tg(f"1PM Trend: NIFTY day open-la irundhu {(d[d.date == today].c.iloc[-1] / d[d.date == today].dOpen.iloc[-1] - 1) * 100:+.2f}% thaan. Trend illa, trade illa.")
+            if TMODE not in ("backtest", "replay"):
+                log_chain(obj, t_now)
             log(f"ltp {px} | traded {s['traded']} dir {s['dir']} stop {s['stop']} be {s['be']} exited {s['exited']}")
         except Exception as e:
             msg = repr(e).lower()
