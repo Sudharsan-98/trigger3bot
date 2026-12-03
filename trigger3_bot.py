@@ -1,4 +1,4 @@
-# Trigger-3 v1.5 (A+ + 1PM Trend + option chain logger) live signal bot (NIFTY 50, 15-min) -> Telegram
+# Trigger-3 v1.7 (A+ + LW Breakout + 1PM Trend + Expiry Momentum + option chain logger) live signal bot (NIFTY 50, 15-min) -> Telegram
 # Data: Angel One SmartAPI (free). Does NOT place any orders.
 import configparser, os, sys, time, datetime as dt, traceback
 import requests, pyotp
@@ -32,6 +32,12 @@ START_HHMM, LAST_HHMM = 930, 1300
 PM_MOVE = 0.004   # Midday Trend: NIFTY must be 0.4% away from day open
 PM_TIME = 1300    # check candle close time (was 1400)
 PM_SL = 90.0      # SL / breakeven points for the midday trade (was 65)
+LW_K = 0.3        # LW Breakout: trigger = day open +/- 30% of previous day range
+LW_MAXSL = 65.0   # LW SL = day open, but max 65 points from entry (min 15)
+LW_MINSL = 15.0
+LW_LAST = 1300    # LW entries only up to the 1:00 PM candle close
+EXP_TIME = 1300   # Expiry Momentum: check at 1:00 PM candle close on expiry day
+EXP_MOVE = 0.003  # NIFTY must be 0.3% away from day open
 
 def now():
     return dt.datetime.now(IST)
@@ -136,14 +142,24 @@ def load_scrips():
         log("scrip master load failed " + repr(e))
     return _SCRIP
 
-def find_option(strike, typ):
-    """Nearest expiry that is at least 2 days away."""
+def expiry_today():
+    today = now().date()
+    for r in load_scrips():
+        try:
+            if dt.datetime.strptime(r["expiry"], "%d%b%Y").date() == today:
+                return True
+        except Exception:
+            continue
+    return False
+
+def find_option(strike, typ, min_days=2):
+    """Nearest expiry that is at least min_days away (min_days=0 -> today's expiry allowed)."""
     today = now().date()
     best = None
     for r in load_scrips():
         try:
             exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
-            if (exp - today).days >= 2 and abs(float(r["strike"]) / 100 - strike) == 0 and r["symbol"].endswith(typ):
+            if (exp - today).days >= min_days and abs(float(r["strike"]) / 100 - strike) == 0 and r["symbol"].endswith(typ):
                 if best is None or best[0] > exp:
                     best = (exp, r)
         except Exception:
@@ -334,6 +350,46 @@ def pm_today(d, today):
                     s.update(traded=True, dir=dr, entry=r.c, stop=r.c - dr * PM_SL, entry_time=r.ct, move=mv)
     return s
 
+def lw_today(d, today):
+    """LW Breakout (Larry Williams volatility breakout): 15-min close (9:45 onwards) above day open + 30% of previous day range -> CE,
+    below day open - 30% -> PE. 9:30-1:00 only. SL = day open (15..65 points). BE when profit = SL distance. Exit 3:15."""
+    s = dict(traded=False, dir=0, entry=None, stop=None, be=False, exited=False, exit_px=None, risk=0.0,
+             reason="", entry_time=None, exit_time=None, be_time=None, best=0.0, trig=None)
+    t = d[d.date == today]
+    for _, r in t.iterrows():
+        if s["dir"] != 0 and not s["exited"]:
+            why = "BE" if s["be"] else "SL"
+            if s["dir"] == 1 and s["stop"] >= r.l:
+                s.update(exited=True, exit_px=min(s["stop"], r.o), reason=why, exit_time=r.ct)
+            elif s["dir"] == -1 and r.h >= s["stop"]:
+                s.update(exited=True, exit_px=max(s["stop"], r.o), reason=why, exit_time=r.ct)
+            else:
+                fav = (r.h - s["entry"]) if s["dir"] == 1 else (s["entry"] - r.l)
+                s["best"] = max(s["best"], fav)
+                if not s["be"] and s["best"] >= s["risk"]:
+                    s.update(stop=s["entry"], be=True, be_time=r.ct)
+            if not s["exited"] and r.hhmm >= 1515:
+                s.update(exited=True, exit_px=r.c, reason="3:15", exit_time=r.ct)
+        if not s["traded"] and 945 <= r.hhmm <= LW_LAST and not pd.isna(r.pH):
+            rng = r.pH - r.pL
+            up, dn = r.dOpen + LW_K * rng, r.dOpen - LW_K * rng
+            dr = 1 if r.c > up else (-1 if r.c < dn else 0)
+            if dr:
+                risk = min(max((r.c - r.dOpen) * dr, LW_MINSL), LW_MAXSL)
+                s.update(traded=True, dir=dr, entry=r.c, stop=r.c - dr * risk, risk=risk, entry_time=r.ct, trig=up if dr == 1 else dn)
+    return s
+
+def exp_today(d, today):
+    """Expiry Momentum: on expiry day at 1:00 PM candle close, NIFTY 0.3%+ away from day open -> ATM option that side. No SL, exit 3:15."""
+    t = d[(d.date == today) & (d.hhmm == EXP_TIME)]
+    if t.empty:
+        return None
+    r = t.iloc[0]
+    mv = r.c / r.dOpen - 1
+    if abs(mv) < EXP_MOVE:
+        return dict(traded=False, move=mv)
+    return dict(traded=True, dir=1 if mv > 0 else -1, entry=r.c, move=mv, entry_time=r.ct)
+
 def deep_strike(entry, dr):
     atm = round(entry / 50) * 50
     return (atm - 250, "CE") if dr == 1 else (atm + 250, "PE")
@@ -497,8 +553,11 @@ def main():
     daily = candles(obj, "ONE_DAY", 30)
     if (daily.t.dt.date == today).sum() == 0:
         daily = pd.concat([daily, pd.DataFrame([{"t": pd.Timestamp(now()).normalize(), "o": np.nan, "h": np.nan, "l": np.nan, "c": np.nan}])], ignore_index=True)
+    IS_EXP = expiry_today()
+    lwopt = {}
+    exopt = {}
     if RESP_START == 0:
-        tg(f"Trigger-3 bot START ({today:%d %b})\nSL {SL:.0f} | BE +{SL:.0f} | 9:30-1:00 entry | 3:15 exit\n+ 1PM Trend (A+ illatha naal mattum, 1:00 PM, SL 90)\nSignal vandha inga message varum.")
+        tg(f"Trigger-3 bot START ({today:%d %b})\nSL {SL:.0f} | BE +{SL:.0f} | 9:30-1:00 entry | 3:15 exit\n+ LW Breakout (thani lot, SL day open max 65)\n+ 1PM Trend (ellaa naalum, thani lot, 1:00 PM, SL 90)" + ("\n+ Expiry Momentum (TEST mattum, innaikku expiry, 1:00 PM)" if IS_EXP else "") + "\nSignal vandha inga message varum.")
     sent = set()
     def fresh(t):  # announce only events in this run's time slot
         return t is None or hm(t) >= RESP_START
@@ -548,17 +607,20 @@ def main():
                     opt.update(r=bo[1], exp=bo[0], px=opt_ltp(obj, bo[1]))
                 if fresh(s["entry_time"]):
                     side = "BUY  ->  CE vaangu" if s["dir"] == 1 else "SELL  ->  PE vaangu"
+                    if not s["aplus"]:
+                        tg(f"ℹ️ Normal signal ({'CE' if s['dir'] == 1 else 'PE'} side) - A+ illa.\n❌ TRADE EDUKKA VENDAAM. Info mattum.\nNIFTY {s['entry']:.1f}  ({s['src']})\nA+ varalainna 1:00 PM-ku 1PM Trend check pannuven.")
+                if fresh(s["entry_time"]) and s["aplus"]:
                     oname = f"NIFTY {opt['exp']:%d %b} {k} {typ}" if opt else f"NIFTY {k} {typ}"
                     oprice = f"\nOption price ippo: Rs {opt['px']}" if opt.get("px") else ""
                     ql = "⭐ A+ signal (high quality)" if s["aplus"] else "⚪ Normal signal (A+ illa)"
                     k2, _ = deep_strike(s["entry"], s["dir"])
                     tg(f"🔔 {side}\n{ql}\nNIFTY entry: {s['entry']:.1f}  ({s['src']})\nOption: {oname} (1-ITM){oprice}\nDeep ITM option: NIFTY {k2} {typ}\nSL (NIFTY): {s['entry'] - s['dir'] * SL:.1f}\nNIFTY SL-a thottaa option-a vithudu.")
-            if s["be"] and "be" not in sent and "exit" not in sent:
+            if s["be"] and s["aplus"] and "be" not in sent and "exit" not in sent:
                 sent.add("be")
                 if fresh(s["be_time"]) and not s["exited"]:
                     op = opt_ltp(obj, opt["r"]) if opt else None
                     tg(f"✅ +{SL:.0f} points vanthuduchu. SL ippo entry {s['entry']:.1f} (breakeven). Inime nashtam illa." + (f"\nOption price ippo: Rs {op}" if op else ""))
-            if s["be"] and not s["exited"] and "exit" not in sent:
+            if s["be"] and s["aplus"] and not s["exited"] and "exit" not in sent:
                 locked = (s["stop"] - s["entry"]) * s["dir"]
                 if locked - trail_sent >= 25:
                     trail_sent = locked
@@ -566,7 +628,9 @@ def main():
                     tg(f"🔼 Trailing SL ethiyachu: NIFTY SL ippo {s['stop']:.1f}  (+{locked:.0f} points lock)" + (f"\nOption price ippo: Rs {op}" if op else ""))
             if s["exited"] and "exit" not in sent:
                 sent.add("exit")
-                if fresh(s["exit_time"]):
+                if fresh(s["exit_time"]) and not s["aplus"]:
+                    tg(f"ℹ️ Normal signal mudinjathu ({(s['exit_px'] - s['entry']) * s['dir']:+.0f} points). Info mattum - trade illa." + ("\n1:00 PM-ku 1PM Trend check pannuven." if hm(t_now) < PM_TIME else ""))
+                elif fresh(s["exit_time"]):
                     pts = (s["exit_px"] - s["entry"]) * s["dir"]
                     why = {"SL": "SL hit", "BE": "Breakeven exit", "TRAIL": "Trailing SL exit", "3:15": "3:15 exit"}[s["reason"]]
                     op = opt_ltp(obj, opt["r"]) if opt else None
@@ -575,8 +639,8 @@ def main():
                         ol = f"\nOption: Rs {opt['px']} -> Rs {op}  =  Rs {(op - opt['px']) * 65:+.0f} (1 lot)"
                     elif op:
                         ol = f"\nOption price ippo: Rs {op}"
-                    tg(f"⏹ EXIT ({why})\nNIFTY {s['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu." + ("\nInnaikku trade mudinjathu." if s["aplus"] else "\n(A+ illa - 1PM Trend message-a paarunga.)"))
-            if s["traded"] and not s["exited"] and hm(t_now) >= 1515 and "exit" not in sent:
+                    tg(f"⏹ EXIT ({why})\nNIFTY {s['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu." + ("\nA+ trade mudinjathu." if s["aplus"] else "\n(A+ illa - 1PM Trend message-a paarunga.)"))
+            if s["traded"] and s["aplus"] and not s["exited"] and hm(t_now) >= 1515 and "exit" not in sent:
                 sent.add("exit")
                 pts = ((px or s["entry"]) - s["entry"]) * s["dir"]
                 op = opt_ltp(obj, opt["r"]) if opt else None
@@ -589,9 +653,64 @@ def main():
             if not s["traded"] and hm(t_now) >= 1300 and "nosig" not in sent:
                 sent.add("nosig")
                 if RESP_START == 0 or hm(t_now) >= RESP_START:
-                    tg("Innaikku 1 manikku munnadi signal varala. 1PM Trend-ku 1 manikku check pannuven.")
-            # ---------- 1PM Trend (only when no A+ trade today) ----------
-            if not (s["traded"] and s["aplus"]) and hm(t_now) >= PM_TIME:
+                    tg("Innaikku 1 manikku munnadi A+ signal varala.")
+            # ---------- LW Breakout (separate lot, every day) ----------
+            w = lw_today(d, today)
+            if w["dir"] != 0 and not w["exited"] and lo_live is not None:
+                if (w["dir"] == 1 and w["stop"] >= lo_live) or (w["dir"] == -1 and hi_live >= w["stop"]):
+                    w.update(exited=True, exit_px=w["stop"], reason="BE" if w["be"] else "SL", exit_time=t_now)
+            if w["traded"] and "lw_entry" not in sent:
+                sent.add("lw_entry")
+                k, typ = deep_strike(w["entry"], w["dir"])
+                bo = find_option(k, typ)
+                if bo:
+                    lwopt.update(r=bo[1], exp=bo[0], px=opt_ltp(obj, bo[1]))
+                if fresh(w["entry_time"]):
+                    side = "BUY  ->  CE vaangu" if w["dir"] == 1 else "SELL  ->  PE vaangu"
+                    oname = f"NIFTY {lwopt['exp']:%d %b} {k} {typ}" if lwopt else f"NIFTY {k} {typ}"
+                    oprice = f"\nOption price ippo: Rs {lwopt['px']}" if lwopt.get("px") else ""
+                    tg(f"🚀 LW BREAKOUT {side}  (thani 1 lot)\nNIFTY {w['entry']:.1f} {'>' if w['dir'] == 1 else '<'} trigger {w['trig']:.1f}\nOption: {oname} (deep ITM){oprice}\nSL (NIFTY): {w['stop']:.1f}  ({w['risk']:.0f} points)\n+{w['risk']:.0f} vandha SL entry-ku. Exit 3:15.")
+            if w["be"] and "lw_be" not in sent and "lw_exit" not in sent:
+                sent.add("lw_be")
+                if fresh(w["be_time"]) and not w["exited"]:
+                    tg(f"✅ LW: +{w['risk']:.0f} points vanthuduchu. SL ippo entry {w['entry']:.1f} (breakeven).")
+            if w["exited"] and "lw_exit" not in sent:
+                sent.add("lw_exit")
+                if fresh(w["exit_time"]):
+                    pts = (w["exit_px"] - w["entry"]) * w["dir"]
+                    why = {"SL": "SL hit", "BE": "Breakeven exit", "3:15": "3:15 exit"}[w["reason"]]
+                    op = opt_ltp(obj, lwopt["r"]) if lwopt else None
+                    ol = f"\nOption: Rs {lwopt['px']} -> Rs {op}  =  Rs {(op - lwopt['px']) * 65:+.0f} (1 lot)" if (op and lwopt.get("px")) else ""
+                    tg(f"⏹ LW EXIT ({why})\nNIFTY {w['exit_px']:.1f}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
+            if w["traded"] and not w["exited"] and hm(t_now) >= 1515 and "lw_exit" not in sent:
+                sent.add("lw_exit")
+                pts = ((px or w["entry"]) - w["entry"]) * w["dir"]
+                op = opt_ltp(obj, lwopt["r"]) if lwopt else None
+                ol = f"\nOption: Rs {lwopt['px']} -> Rs {op}  =  Rs {(op - lwopt['px']) * 65:+.0f} (1 lot)" if (op and lwopt.get("px")) else ""
+                tg(f"⏹ LW 3:15 EXIT\nNIFTY {px}  |  {pts:+.1f} points{ol}\nOption-a ippo vithudu.")
+            # ---------- Expiry Momentum (expiry day only, separate lot) ----------
+            if IS_EXP and hm(t_now) >= EXP_TIME and "exp_done" not in sent:
+                e_ = exp_today(d, today)
+                if e_ is not None:
+                    sent.add("exp_done")
+                    if e_["traded"]:
+                        atm = round(e_["entry"] / 50) * 50
+                        typ = "CE" if e_["dir"] == 1 else "PE"
+                        bo = find_option(atm, typ, min_days=0)
+                        if bo:
+                            exopt.update(r=bo[1], exp=bo[0], px=opt_ltp(obj, bo[1]))
+                        oname = f"NIFTY {exopt['exp']:%d %b} {atm} {typ}" if exopt else f"NIFTY {atm} {typ}"
+                        oprice = f"\nOption price ippo: Rs {exopt['px']}  (max nashtam = ithu x 65)" if exopt.get("px") else ""
+                        tg(f"⚡ EXPIRY MOMENTUM (TEST mattum - real money venda): {typ}\nNIFTY day open-la irundhu {e_['move'] * 100:+.2f}%\nOption: {oname} (ATM, innaikku expiry){oprice}\nSL illa. 3:15-ku exit.")
+                    else:
+                        tg(f"Expiry Momentum: NIFTY {e_['move'] * 100:+.2f}% thaan (0.3% venum). Trade illa.")
+            if exopt and hm(t_now) >= 1515 and "exp_exit" not in sent:
+                sent.add("exp_exit")
+                op = opt_ltp(obj, exopt["r"])
+                ol = f"Option: Rs {exopt['px']} -> Rs {op}  =  Rs {(op - exopt['px']) * 65:+.0f} (1 lot)" if (op and exopt.get("px")) else ""
+                tg(f"⏹ EXPIRY MOMENTUM 3:15 EXIT\n{ol}\nOption-a ippo vithudu.")
+            # ---------- 1PM Trend (every day, separate lot) ----------
+            if hm(t_now) >= PM_TIME:
                 p = pm_today(d, today)
                 if p["dir"] != 0 and not p["exited"] and lo_live is not None:
                     if (p["dir"] == 1 and p["stop"] >= lo_live) or (p["dir"] == -1 and hi_live >= p["stop"]):
