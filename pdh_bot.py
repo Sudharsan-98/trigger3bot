@@ -194,7 +194,8 @@ def entry_msg(t, o, late):
     px = o.get("px")
     head = ("⚠️ LATE " if late else "") + ("🟢" if side == 1 else "🔴")
     l1 = f"{head} BUY {name} @ Rs {px:.0f}" if px else f"{head} BUY {name}"
-    l2 = f"SL Rs {max(px - DELTA * R, 0):.0f} | TGT Rs {px + DELTA * 3 * R:.0f}" if px else ""
+    l2 = (f"SL Rs {max(px - DELTA * R, 0):.0f} ({DELTA * R / px * 100:.0f}%) | TGT Rs {px + DELTA * 3 * R:.0f} ({DELTA * 3 * R / px * 100:.0f}%)"
+          if px else "")
     l3 = f"NIFTY {e:.0f} | SL {t['sl']:.0f} | TGT {t['t2']:.0f}"
     return "\n".join(x for x in (l1, l2, l3) if x)
 
