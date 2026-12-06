@@ -175,39 +175,27 @@ def strike_for(e, side):
     return (atm - ITM, "CE") if side == 1 else (atm + ITM, "PE")
 
 # ---------------- messages ----------------
-WHY = {"TARGET": "🎯 TARGET (3R) hit", "SL": "❌ SL hit", "BE": "⚪ Breakeven exit (entry-la)", "LOCK": "🔒 +1R lock exit",
-       "TIME": "⏱ Time exit (1 mani neram-la 0.5R kooda varala)", "EOD": "🕒 3:15 exit"}
+WHY = {"TARGET": "TARGET 🎯", "SL": "SL ❌", "BE": "BREAKEVEN", "LOCK": "+1R LOCK 🔒", "TIME": "TIME (1 hr)", "EOD": "3:15"}
 
 def entry_msg(t, o, late):
     side = t["side"]; R = t["R"]; e = t["e"]
     k, typ = strike_for(e, side)
-    name = f"NIFTY {o['exp']:%d %b} {k} {typ}" if o.get("exp") else f"NIFTY {k} {typ}"
+    name = f"{o['exp']:%d%b} {k} {typ}".upper() if o.get("exp") else f"{k} {typ}"
     px = o.get("px")
-    lines = [f"🔔 PDH/PDL ENTRY  ->  {typ} VAANGU",
-             f"Setup: {E.SETUP_NAME.get(t['nm'], t['nm'])}",
-             f"Time {hhmm(t['em'])}  |  NIFTY {e:.1f}",
-             f"Option: {name}  (ITM 300, 1 lot = {LOT})",
-             f"Vaangu: Rs {px:.1f}  (ippo price - limit order podunga)" if px else "Option price edukka mudiyala - app-la paarunga",
-             f"NIFTY SL {t['sl']:.1f}  (-{R:.0f})  |  Target {t['t2']:.1f}  (+{3 * R:.0f})"]
-    if px:
-        lines.append(f"Option SL ≈ Rs {max(px - DELTA * R, 0):.0f}  |  Target ≈ Rs {px + DELTA * 3 * R:.0f}  (approx)")
-    lines.append(f"+1R ({e + side * R:.1f}) vandha SL entry-ku. +2R ({e + side * 2 * R:.1f}) vandha +1R lock. "
-                 f"1 mani neram-la 0.5R varalainna exit. 3:15 exit.")
-    if late:
-        lines.insert(0, "⚠️ Late alert - entry price-ai check pannitu vaangunga")
-    return "\n".join(lines)
+    head = ("⚠️ LATE " if late else "") + ("🟢" if side == 1 else "🔴")
+    l1 = f"{head} BUY {name} @ Rs {px:.0f}" if px else f"{head} BUY {name}"
+    l2 = f"SL Rs {max(px - DELTA * R, 0):.0f} | TGT Rs {px + DELTA * 3 * R:.0f}" if px else ""
+    l3 = f"NIFTY {e:.0f} | SL {t['sl']:.0f} | TGT {t['t2']:.0f}"
+    return "\n".join(x for x in (l1, l2, l3) if x)
 
 def exit_msg(t, o, cur_opt):
-    pts = (t["pts"]) / 2
-    xp = t["e"] + t["side"] * pts
-    lines = [f"⏹ EXIT: {WHY.get(t['why'], t['why'])}",
-             f"Time {hhmm(t['xm'])}  |  NIFTY {xp:.1f}  ({pts:+.0f} points)"]
+    pts = t["pts"] / 2
+    l1 = f"⏹ EXIT NOW - {WHY.get(t['why'], t['why'])}"
     if cur_opt and o.get("px"):
-        lines.append(f"Option: Rs {o['px']:.1f} -> Rs {cur_opt:.1f}  =  Rs {(cur_opt - o['px']) * LOT:+,.0f} (1 lot)")
-    elif cur_opt:
-        lines.append(f"Option ippo: Rs {cur_opt:.1f}")
-    lines.append("Option-a ippo vithudu.")
-    return "\n".join(lines)
+        l2 = f"Rs {o['px']:.0f} → {cur_opt:.0f} = Rs {(cur_opt - o['px']) * LOT:+,.0f}"
+    else:
+        l2 = f"NIFTY {pts:+.0f} pts"
+    return l1 + "\n" + l2
 
 # ---------------- modes ----------------
 def setup_days(obj):
@@ -258,8 +246,7 @@ def live(obj):
     month = today[:7]
     load_scrips()
     if RESP_START == 0:
-        tg(f"PDH/PDL bot START ({now():%d %b})\nNIFTY 15m signal + 3m entry | ITM 300 option | 1 lot {LOT}\n"
-           f"Entry/SL/Target/Exit ellaam inga varum.")
+        tg(f"✅ PDH bot ON ({now():%d %b})")
     sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
     while True:
         try:
@@ -273,7 +260,7 @@ def live(obj):
                 if mins(t_now) >= 600:
                     log("no candles today - holiday?")
                     if RESP_START == 0:
-                        tg("Innaikku market leave pola - bot stop.")
+                        tg("Market leave - bot OFF")
                     return
                 time.sleep(30); continue
             if bars[-1]["m"] == last_bar:
@@ -288,7 +275,7 @@ def live(obj):
             if prior_stop and not stop_sent:
                 stop_sent = True
                 if RESP_START == 0:
-                    tg(f"Indha maasam -250 points monthly stop hit aagiduchu. Maasam mudiyira varai trade illa.")
+                    tg("⛔ Monthly stop hit - indha maasam trade illa")
             for t in [x for x in trades if x["D"] == today]:
                 key = t["em"]
                 o = opts.setdefault(key, {})
@@ -309,14 +296,12 @@ def live(obj):
                     sent.add(("b", key))
                     if t["be_m"] >= RESP_START and (t["open"] or t["xm"] > t["be_m"]):
                         cur = opt_ltp(obj, o["r"]) if o.get("r") else None
-                        tg(f"✅ +1R vanthuduchu. SL ippo entry NIFTY {t['e']:.1f} (breakeven) - inime nashtam illa."
-                           + (f"\nOption ippo Rs {cur:.1f}" if cur else ""))
+                        tg(f"✅ SL → ENTRY (NIFTY {t['e']:.0f})" + (f" | Rs {cur:.0f}" if cur else ""))
                 if t["lock_m"] and ("l", key) not in sent:
                     sent.add(("l", key))
                     if t["lock_m"] >= RESP_START and (t["open"] or t["xm"] > t["lock_m"]):
                         cur = opt_ltp(obj, o["r"]) if o.get("r") else None
-                        tg(f"🔒 +2R vanthuduchu. SL ippo NIFTY {t['e'] + t['side'] * t['R']:.1f} (+1R profit lock)."
-                           + (f"\nOption ippo Rs {cur:.1f}" if cur else ""))
+                        tg(f"🔒 SL → NIFTY {t['e'] + t['side'] * t['R']:.0f} (+1R lock)" + (f" | Rs {cur:.0f}" if cur else ""))
                 if not t["open"] and ("x", key) not in sent:
                     sent.add(("x", key))
                     if t["xm"] >= RESP_START:
@@ -338,7 +323,7 @@ def live(obj):
         wait = (3 - (t.minute % 3)) * 60 - t.second + 8
         time.sleep(max(5, min(wait, 190)))
     if END_MIN >= 920:
-        tg("Market mudinjathu. PDH/PDL bot stop.")
+        tg("PDH bot OFF")
 
 def main():
     obj = angel_login()
