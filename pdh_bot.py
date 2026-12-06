@@ -1,0 +1,358 @@
+# PDH/PDL live signal bot (NIFTY 50) -> Telegram.  Does NOT place orders.
+# Strategy logic: pdh_engine.py (same code as the 2023-2026 backtest).
+# Data: Angel One SmartAPI 3-min candles.  Option: ITM 300, nearest expiry, 1 lot = 65.
+import os, sys, time, json, datetime as dt
+import requests, pyotp
+import pdh_engine as E
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+NIFTY_TOKEN, NIFTY_SYM = "99926000", "Nifty 50"
+LOT = 65
+DELTA = 0.8          # ITM 300 option moves ~0.8 x NIFTY (only for the "approx" option SL/target lines)
+ITM = 300
+
+def env(k):
+    return os.environ.get(k, "").strip()
+API_KEY, CLIENT, PIN, TOTP = env("API_KEY"), env("CLIENT_ID"), env("PIN"), env("TOTP_SECRET")
+TG_TOKEN, TG_CHAT = env("TELEGRAM_TOKEN"), env("TELEGRAM_CHAT_ID")
+MODE = env("TEST").lower() or "no"
+SCHED = env("SCHED")
+if SCHED:                          # scheduled run: part 1 morning, part 2 afternoon (GitHub 6h job limit)
+    MODE = "p2" if SCHED.startswith("5 7") else "p1"
+RESP_START = 760 if MODE == "p2" else 0          # p2 announces only events from 12:40
+END_MIN = 760 if MODE == "p1" else 920           # p1 stops 12:40, others 15:20
+
+def now():
+    return dt.datetime.now(IST)
+
+def mins(t):
+    return t.hour * 60 + t.minute
+
+def hhmm(m):
+    return f"{m // 60}:{m % 60:02d}"
+
+def log(msg):
+    print(f"{now():%H:%M:%S}  {msg}", flush=True)
+
+# ---------------- telegram ----------------
+def chat_id():
+    global TG_CHAT
+    if not TG_CHAT:
+        try:
+            r = requests.get(f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates", timeout=20).json()
+            for u in reversed(r.get("result", [])):
+                m = u.get("message") or u.get("channel_post")
+                if m:
+                    TG_CHAT = str(m["chat"]["id"]); break
+        except Exception as e:
+            log(f"chat id error {e}")
+    return TG_CHAT
+
+def tg(msg):
+    log("TG: " + msg.replace("\n", " | "))
+    for _ in range(3):
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                              data={"chat_id": chat_id(), "text": msg}, timeout=20)
+            if r.ok:
+                return
+            log("telegram not ok " + r.text[:200])
+        except Exception as e:
+            log(f"telegram error {e}")
+        time.sleep(3)
+
+# ---------------- angel ----------------
+def angel_login():
+    from SmartApi import SmartConnect
+    last = None
+    for k in range(8):
+        try:
+            obj = SmartConnect(api_key=API_KEY)
+            d = obj.generateSession(CLIENT, PIN, pyotp.TOTP(TOTP).now())
+            if d and d.get("status"):
+                return obj
+            last = d
+        except Exception as e:
+            last = repr(e)[:200]
+        log(f"login retry {k + 1}: {last}")
+        time.sleep(20)
+    raise RuntimeError(f"Angel login failed: {last}")
+
+def get_candles(obj, exch, token, interval, start, end):
+    p = {"exchange": exch, "symboltoken": token, "interval": interval,
+         "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
+    last = None
+    for k in range(5):
+        try:
+            r = obj.getCandleData(p)
+            if r and r.get("status"):
+                return r.get("data") or []
+            last = r
+        except Exception as e:
+            last = repr(e)[:200]
+        log(f"candle retry {k + 1}: {last}")
+        time.sleep(5 + 5 * k)
+    raise RuntimeError(f"candle fetch failed: {last}")
+
+def to_bars(rows):
+    """Angel rows -> {date: [bars]} with m = bar start minute"""
+    days = {}
+    for t, o, h, l, c, *_ in rows:
+        ts = dt.datetime.fromisoformat(t).astimezone(IST)
+        m = mins(ts)
+        if m < 555 or m > 927:
+            continue
+        days.setdefault(ts.date().isoformat(), {})[m] = dict(o=float(o), h=float(h), l=float(l), c=float(c), m=m)
+    return {d: [v[m] for m in sorted(v)] for d, v in days.items()}
+
+def history(obj, cal_days):
+    """3-min NIFTY bars for the last cal_days calendar days (before today)."""
+    end = now().replace(hour=15, minute=30) - dt.timedelta(days=1)
+    start = end - dt.timedelta(days=cal_days)
+    rows = []
+    cur = start
+    while cur < end:
+        nxt = min(cur + dt.timedelta(days=25), end)
+        rows += get_candles(obj, "NSE", NIFTY_TOKEN, "THREE_MINUTE", cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30))
+        cur = nxt + dt.timedelta(days=1)
+        time.sleep(0.5)
+    days = to_bars(rows)
+    return {d: b for d, b in days.items() if len(b) >= 100}      # full sessions only (skips muhurat etc.)
+
+def today_bars(obj):
+    t = now()
+    rows = get_candles(obj, "NSE", NIFTY_TOKEN, "THREE_MINUTE", t.replace(hour=9, minute=15), t)
+    b = to_bars(rows).get(t.date().isoformat(), [])
+    cut = mins(t - dt.timedelta(seconds=3))
+    return [x for x in b if x["m"] + 3 <= cut]                      # completed 3-min candles only
+
+# ---------------- options ----------------
+SCRIP_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
+_SCRIP = []
+
+def load_scrips():
+    global _SCRIP
+    if not _SCRIP:
+        try:
+            data = requests.get(SCRIP_URL, timeout=90).json()
+            _SCRIP = [r for r in data if r.get("exch_seg") == "NFO" and r.get("name") == "NIFTY" and r.get("instrumenttype") == "OPTIDX"]
+            log(f"scrip master: {len(_SCRIP)} NIFTY options")
+        except Exception as e:
+            log("scrip master failed " + repr(e))
+    return _SCRIP
+
+def find_option(strike, typ):
+    """nearest expiry (today's expiry allowed) - same as the backtest"""
+    today = now().date(); best = None
+    for r in load_scrips():
+        try:
+            exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
+            if exp >= today and abs(float(r["strike"]) / 100 - strike) < 0.01 and r["symbol"].endswith(typ):
+                if best is None or exp < best[0]:
+                    best = (exp, r)
+        except Exception:
+            continue
+    return best
+
+def opt_ltp(obj, r):
+    try:
+        return float(obj.ltpData("NFO", r["symbol"], r["token"])["data"]["ltp"])
+    except Exception:
+        return None
+
+def opt_price_at(obj, r, m):
+    """option close of the 1-min candle ending at minute m today (used when the bot restarts mid-trade)"""
+    try:
+        t = now()
+        s = t.replace(hour=(m - 1) // 60, minute=(m - 1) % 60, second=0, microsecond=0)
+        rows = get_candles(obj, "NFO", r["token"], "ONE_MINUTE", s, s + dt.timedelta(minutes=1))
+        return float(rows[0][4]) if rows else None
+    except Exception:
+        return None
+
+def strike_for(e, side):
+    atm = round(e / 50) * 50
+    return (atm - ITM, "CE") if side == 1 else (atm + ITM, "PE")
+
+# ---------------- messages ----------------
+WHY = {"TARGET": "🎯 TARGET (3R) hit", "SL": "❌ SL hit", "BE": "⚪ Breakeven exit (entry-la)", "LOCK": "🔒 +1R lock exit",
+       "TIME": "⏱ Time exit (1 mani neram-la 0.5R kooda varala)", "EOD": "🕒 3:15 exit"}
+
+def entry_msg(t, o, late):
+    side = t["side"]; R = t["R"]; e = t["e"]
+    k, typ = strike_for(e, side)
+    name = f"NIFTY {o['exp']:%d %b} {k} {typ}" if o.get("exp") else f"NIFTY {k} {typ}"
+    px = o.get("px")
+    lines = [f"🔔 PDH/PDL ENTRY  ->  {typ} VAANGU",
+             f"Setup: {E.SETUP_NAME.get(t['nm'], t['nm'])}",
+             f"Time {hhmm(t['em'])}  |  NIFTY {e:.1f}",
+             f"Option: {name}  (ITM 300, 1 lot = {LOT})",
+             f"Vaangu: Rs {px:.1f}  (ippo price - limit order podunga)" if px else "Option price edukka mudiyala - app-la paarunga",
+             f"NIFTY SL {t['sl']:.1f}  (-{R:.0f})  |  Target {t['t2']:.1f}  (+{3 * R:.0f})"]
+    if px:
+        lines.append(f"Option SL ≈ Rs {max(px - DELTA * R, 0):.0f}  |  Target ≈ Rs {px + DELTA * 3 * R:.0f}  (approx)")
+    lines.append(f"+1R ({e + side * R:.1f}) vandha SL entry-ku. +2R ({e + side * 2 * R:.1f}) vandha +1R lock. "
+                 f"1 mani neram-la 0.5R varalainna exit. 3:15 exit.")
+    if late:
+        lines.insert(0, "⚠️ Late alert - entry price-ai check pannitu vaangunga")
+    return "\n".join(lines)
+
+def exit_msg(t, o, cur_opt):
+    pts = (t["pts"]) / 2
+    xp = t["e"] + t["side"] * pts
+    lines = [f"⏹ EXIT: {WHY.get(t['why'], t['why'])}",
+             f"Time {hhmm(t['xm'])}  |  NIFTY {xp:.1f}  ({pts:+.0f} points)"]
+    if cur_opt and o.get("px"):
+        lines.append(f"Option: Rs {o['px']:.1f} -> Rs {cur_opt:.1f}  =  Rs {(cur_opt - o['px']) * LOT:+,.0f} (1 lot)")
+    elif cur_opt:
+        lines.append(f"Option ippo: Rs {cur_opt:.1f}")
+    lines.append("Option-a ippo vithudu.")
+    return "\n".join(lines)
+
+# ---------------- modes ----------------
+def setup_days(obj):
+    hist = history(obj, 75)
+    if len(hist) < 25:
+        raise RuntimeError(f"history too short: {len(hist)} days")
+    return hist
+
+def replay(obj, n_days=10):
+    days = setup_days(obj)
+    DL = sorted(days)
+    months = sorted({d[:7] for d in DL[-n_days:]})
+    lines = [f"REPLAY - kadaisi {n_days} trading naal (PDH/PDL bot)"]
+    tot = 0.0
+    for mth in months:
+        tr, c, st = E.run_month(days, DL, mth)
+        for t in tr:
+            if t["D"] < DL[-n_days]:
+                continue
+            p = t["pts"] / 2
+            tot += p - E.COST_PTS
+            typ = "CE" if t["side"] == 1 else "PE"
+            lines.append(f"{t['D'][5:]} {hhmm(t['em'])} {typ} {t['nm']} @ {t['e']:.0f}  R {t['R']:.0f}  ->  {t['why']} {hhmm(t['xm'])}  {p:+.0f}")
+        if st:
+            lines.append(f"{mth}: monthly stop (-250) hit")
+    lines.append(f"Total (1 lot, charges kazhichu): {tot:+.0f} NIFTY points")
+    tg("\n".join(lines))
+
+def backtest(obj):
+    """monthly result for the last ~6 months on Angel data (compare with the Dhan backtest)"""
+    days = history(obj, 230)
+    DL = sorted(days)
+    lines = ["BACKTEST (Angel 3m data) - month | trades | NIFTY points (1 lot, after charges)"]
+    for mth in sorted({d[:7] for d in DL})[1:]:
+        if DL.index(next(d for d in DL if d.startswith(mth))) < 21:
+            continue
+        tr, c, st = E.run_month(days, DL, mth)
+        real = sum(t["pts"] / 2 - E.COST_PTS for t in tr)
+        lines.append(f"{mth}: {len(tr)} | {real:+.0f}" + ("  (month stop)" if st else ""))
+    tg("\n".join(lines))
+
+def live(obj):
+    hist = setup_days(obj)
+    today = now().date().isoformat()
+    hist.pop(today, None)
+    month = today[:7]
+    load_scrips()
+    if RESP_START == 0:
+        tg(f"PDH/PDL bot START ({now():%d %b})\nNIFTY 15m signal + 3m entry | ITM 300 option | 1 lot {LOT}\n"
+           f"Entry/SL/Target/Exit ellaam inga varum.")
+    sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
+    while True:
+        try:
+            t_now = now()
+            if mins(t_now) >= END_MIN:
+                break
+            if mins(t_now) < 558:
+                time.sleep(30); continue
+            bars = today_bars(obj)
+            if not bars:
+                if mins(t_now) >= 600:
+                    log("no candles today - holiday?")
+                    if RESP_START == 0:
+                        tg("Innaikku market leave pola - bot stop.")
+                    return
+                time.sleep(30); continue
+            if bars[-1]["m"] == last_bar:
+                time.sleep(10); continue
+            last_bar = bars[-1]["m"]
+            days = dict(hist); days[today] = bars
+            DL = sorted(days)
+            trades, mpts, stopped = E.run_month(days, DL, month, live=True)
+            prior_stop = False
+            if stopped and not any(t["D"] == today for t in trades):
+                prior_stop = True
+            if prior_stop and not stop_sent:
+                stop_sent = True
+                if RESP_START == 0:
+                    tg(f"Indha maasam -250 points monthly stop hit aagiduchu. Maasam mudiyira varai trade illa.")
+            for t in [x for x in trades if x["D"] == today]:
+                key = t["em"]
+                o = opts.setdefault(key, {})
+                if not o:
+                    k, typ = strike_for(t["e"], t["side"])
+                    bo = find_option(k, typ)
+                    if bo:
+                        o.update(r=bo[1], exp=bo[0])
+                        if t["em"] >= mins(t_now) - 4:
+                            o["px"] = opt_ltp(obj, bo[1])
+                        else:
+                            o["px"] = opt_price_at(obj, bo[1], t["em"]) or opt_ltp(obj, bo[1])
+                if ("e", key) not in sent:
+                    sent.add(("e", key))
+                    if t["em"] >= RESP_START:
+                        tg(entry_msg(t, o, late=t["em"] < mins(t_now) - 5))
+                if t["be_m"] and ("b", key) not in sent:
+                    sent.add(("b", key))
+                    if t["be_m"] >= RESP_START and (t["open"] or t["xm"] > t["be_m"]):
+                        cur = opt_ltp(obj, o["r"]) if o.get("r") else None
+                        tg(f"✅ +1R vanthuduchu. SL ippo entry NIFTY {t['e']:.1f} (breakeven) - inime nashtam illa."
+                           + (f"\nOption ippo Rs {cur:.1f}" if cur else ""))
+                if t["lock_m"] and ("l", key) not in sent:
+                    sent.add(("l", key))
+                    if t["lock_m"] >= RESP_START and (t["open"] or t["xm"] > t["lock_m"]):
+                        cur = opt_ltp(obj, o["r"]) if o.get("r") else None
+                        tg(f"🔒 +2R vanthuduchu. SL ippo NIFTY {t['e'] + t['side'] * t['R']:.1f} (+1R profit lock)."
+                           + (f"\nOption ippo Rs {cur:.1f}" if cur else ""))
+                if not t["open"] and ("x", key) not in sent:
+                    sent.add(("x", key))
+                    if t["xm"] >= RESP_START:
+                        cur = opt_ltp(obj, o["r"]) if o.get("r") else None
+                        tg(exit_msg(t, o, cur))
+            log(f"bar {hhmm(last_bar + 3)} | today trades {sum(1 for x in trades if x['D'] == today)} | month {mpts:+.0f}")
+        except Exception as e:
+            msg = repr(e).lower()
+            log("ERROR " + repr(e)[:300])
+            if "access rate" in msg:
+                time.sleep(30)
+            elif any(w in msg for w in ("token", "session", "invalid", "unauthor")):
+                try:
+                    obj = angel_login()
+                except Exception as e2:
+                    log("relogin failed " + repr(e2)[:200])
+        # wake up just after the next 3-min candle closes
+        t = now()
+        wait = (3 - (t.minute % 3)) * 60 - t.second + 8
+        time.sleep(max(5, min(wait, 190)))
+    if END_MIN >= 920:
+        tg("Market mudinjathu. PDH/PDL bot stop.")
+
+def main():
+    obj = angel_login()
+    log(f"Angel login OK, mode {MODE}")
+    if MODE == "yes":
+        p = obj.ltpData("NSE", NIFTY_SYM, NIFTY_TOKEN)["data"]["ltp"]
+        k, typ = strike_for(float(p), 1)
+        bo = find_option(k, typ)
+        ot = f"{bo[1]['symbol']} = Rs {opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
+        tg(f"✅ PDH/PDL bot connected!\nNIFTY {p}\nITM 300 CE: {ot}")
+    elif MODE == "replay":
+        replay(obj)
+    elif MODE == "backtest":
+        backtest(obj)
+    else:
+        live(obj)
+
+if __name__ == "__main__":
+    main()
