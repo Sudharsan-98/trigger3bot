@@ -208,6 +208,28 @@ def exit_msg(t, o, cur_opt):
         l2 = f"NIFTY {pts:+.0f} pts"
     return l1 + "\n" + l2
 
+# ---------------- trade log (saved in GitHub: data/pdh_trades.csv) ----------------
+TRADE_LOG = os.path.join("data", "pdh_trades.csv")
+
+def save_trade(t, o, cur_opt):
+    os.makedirs("data", exist_ok=True)
+    new = not os.path.exists(TRADE_LOG)
+    k, typ = strike_for(t["e"], t["side"])
+    sym = o["r"]["symbol"] if o.get("r") else f"{k}{typ}"
+    pts = t["pts"] / 2
+    op_in, op_out = o.get("px"), cur_opt
+    rs = round((op_out - op_in) * LOT) if (op_in and op_out) else ""
+    with open(TRADE_LOG, "a", encoding="utf-8") as f:
+        if new:
+            f.write("date,setup,type,option,entry_time,nifty_entry,risk_pts,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_1lot\n")
+        f.write(f"{t['D']},{t['nm']},{typ},{sym},{hhmm(t['em'])},{t['e']:.1f},{t['R']:.1f},{hhmm(t['xm'])},{t['why']},"
+                f"{pts:+.1f},{op_in or ''},{op_out or ''},{rs}\n")
+
+def mark_run():
+    os.makedirs("data", exist_ok=True)
+    with open(os.path.join("data", "pdh_last_run.txt"), "w") as f:
+        f.write(f"{now():%Y-%m-%d %H:%M} {MODE}\n")
+
 # ---------------- modes ----------------
 def setup_days(obj):
     hist = history(obj, 75)
@@ -276,6 +298,7 @@ def demo(obj, month=None):
     tg(f"🧪 TEST mudinjathu - {len(trades)} trades")
 
 def live(obj):
+    mark_run()
     hist = setup_days(obj)
     today = now().date().isoformat()
     hist.pop(today, None)
@@ -343,6 +366,10 @@ def live(obj):
                     if t["xm"] >= RESP_START:
                         cur = opt_ltp(obj, o["r"]) if o.get("r") else None
                         tg(exit_msg(t, o, cur))
+                        try:
+                            save_trade(t, o, cur)
+                        except Exception as e:
+                            log("save_trade error " + repr(e)[:200])
             log(f"bar {hhmm(last_bar + 3)} | today trades {sum(1 for x in trades if x['D'] == today)} | month {mpts:+.0f}")
         except Exception as e:
             msg = repr(e).lower()

@@ -17,6 +17,8 @@ on:
           - 'replay'
           - 'backtest'
         default: 'no'
+permissions:
+  contents: write
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -38,3 +40,14 @@ jobs:
           TEST: ${{ github.event.inputs.test }}
           SCHED: ${{ github.event.schedule }}
         run: python pdh_bot.py
+      - name: Save trade log to GitHub
+        if: always()
+        run: |
+          if ls data/pdh_* >/dev/null 2>&1; then
+            git config user.name "pdh-bot"
+            git config user.email "pdh-bot@users.noreply.github.com"
+            git add data/pdh_*
+            git commit -m "pdh bot $(date +%F)" || exit 0
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
