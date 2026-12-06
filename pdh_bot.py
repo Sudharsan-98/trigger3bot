@@ -141,9 +141,9 @@ def load_scrips():
             log("scrip master failed " + repr(e))
     return _SCRIP
 
-def find_option(strike, typ):
+def find_option(strike, typ, ref=None):
     """nearest expiry (today's expiry allowed) - same as the backtest"""
-    today = now().date(); best = None
+    today = ref or now().date(); best = None
     for r in load_scrips():
         try:
             exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
@@ -166,6 +166,16 @@ def opt_price_at(obj, r, m):
         t = now()
         s = t.replace(hour=(m - 1) // 60, minute=(m - 1) % 60, second=0, microsecond=0)
         rows = get_candles(obj, "NFO", r["token"], "ONE_MINUTE", s, s + dt.timedelta(minutes=1))
+        return float(rows[0][4]) if rows else None
+    except Exception:
+        return None
+
+def opt_price_on(obj, r, day, m):
+    """option close of the 1-min candle ending at minute m on a past day"""
+    try:
+        d = dt.datetime.fromisoformat(day).replace(tzinfo=IST)
+        s_ = d.replace(hour=(m - 1) // 60, minute=(m - 1) % 60)
+        rows = get_candles(obj, "NFO", r["token"], "ONE_MINUTE", s_, s_ + dt.timedelta(minutes=1))
         return float(rows[0][4]) if rows else None
     except Exception:
         return None
@@ -238,6 +248,31 @@ def backtest(obj):
             log(f"BT {t['D']} {hhmm(t['em'])} {t['nm']} {t['side']} e {t['e']:.1f} R {t['R']:.1f} {t['why']} {hhmm(t['xm'])} {t['pts'] / 2:+.1f}")
         lines.append(f"{mth}: {len(tr)} | {real:+.0f}" + ("  (month stop)" if st else ""))
     tg("\n".join(lines))
+
+def demo(obj, month=None):
+    """TEST: send this month's trades as the same live messages, in time order"""
+    days = setup_days(obj)
+    DL = sorted(days)
+    month = month or DL[-1][:7]
+    trades, _, _ = E.run_month(days, DL, month)
+    tg(f"🧪 TEST - {month} trades, live messages maadhiri (real trade illa)")
+    for t in trades:
+        k, typ = strike_for(t["e"], t["side"])
+        bo = find_option(k, typ, dt.date.fromisoformat(t["D"]))
+        o = {}
+        if bo:
+            o = dict(r=bo[1], exp=bo[0], px=opt_price_on(obj, bo[1], t["D"], t["em"]))
+        px = lambda m: opt_price_on(obj, o["r"], t["D"], m) if o.get("r") else None
+        day = dt.date.fromisoformat(t["D"]).strftime("%d %b")
+        tg(f"📅 {day} {hhmm(t['em'])}\n" + entry_msg(t, o, False)); time.sleep(2)
+        if t["be_m"] and t["xm"] > t["be_m"]:
+            cur = px(t["be_m"])
+            tg(f"📅 {day} {hhmm(t['be_m'])}\n✅ SL → ENTRY (NIFTY {t['e']:.0f})" + (f" | Rs {cur:.0f}" if cur else "")); time.sleep(2)
+        if t["lock_m"] and t["xm"] > t["lock_m"]:
+            cur = px(t["lock_m"])
+            tg(f"📅 {day} {hhmm(t['lock_m'])}\n🔒 SL → NIFTY {t['e'] + t['side'] * t['R']:.0f} (+1R lock)" + (f" | Rs {cur:.0f}" if cur else "")); time.sleep(2)
+        tg(f"📅 {day} {hhmm(t['xm'])}\n" + exit_msg(t, o, px(t["xm"]))); time.sleep(2)
+    tg(f"🧪 TEST mudinjathu - {len(trades)} trades")
 
 def live(obj):
     hist = setup_days(obj)
@@ -334,6 +369,8 @@ def main():
         bo = find_option(k, typ)
         ot = f"{bo[1]['symbol']} = Rs {opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
         tg(f"✅ PDH/PDL bot connected!\nNIFTY {p}\nITM 300 CE: {ot}")
+    elif MODE == "demo":
+        demo(obj)
     elif MODE == "replay":
         replay(obj)
     elif MODE == "backtest":

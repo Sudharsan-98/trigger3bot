@@ -13,6 +13,7 @@ on:
           - 'p1'
           - 'p2'
           - 'yes'
+          - 'demo'
           - 'replay'
           - 'backtest'
         default: 'no'
