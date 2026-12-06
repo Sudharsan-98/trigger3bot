@@ -246,6 +246,8 @@ def backtest(obj):
             continue
         tr, c, st = E.run_month(days, DL, mth)
         real = sum(t["pts"] / 2 - E.COST_PTS for t in tr)
+        for t in tr:
+            log(f"BT {t['D']} {hhmm(t['em'])} {t['nm']} {t['side']} e {t['e']:.1f} R {t['R']:.1f} {t['why']} {hhmm(t['xm'])} {t['pts'] / 2:+.1f}")
         lines.append(f"{mth}: {len(tr)} | {real:+.0f}" + ("  (month stop)" if st else ""))
     tg("\n".join(lines))
 
