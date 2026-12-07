@@ -297,6 +297,26 @@ def demo(obj, month=None):
         tg(f"📅 {day} {hhmm(t['xm'])}\n" + exit_msg(t, o, px(t["xm"]))); time.sleep(2)
     tg(f"🧪 TEST mudinjathu - {len(trades)} trades")
 
+def check_today(obj):
+    """diagnostic: today's trades so far by the bot logic (Angel data), printed to the log only"""
+    hist = setup_days(obj)
+    today = now().date().isoformat()
+    hist.pop(today, None)
+    bars = today_bars(obj)
+    days = dict(hist); days[today] = bars
+    DL = sorted(days)
+    i = DL.index(today)
+    k = E.month_k(days, DL, today[:7])
+    p = days[DL[i - 1]]
+    log(f"CHECK {today}: bars {len(bars)} last {hhmm(bars[-1]['m'] + 3) if bars else '-'} | PDH {max(r['h'] for r in p):.1f} PDL {min(r['l'] for r in p):.1f} | k {k:.3f}")
+    for b in E.agg(bars, 15):
+        log(f"CHECK 15m {hhmm(b['s'])} o {b['o']:.1f} h {b['h']:.1f} l {b['l']:.1f} c {b['c']:.1f}")
+    trades, mpts, stopped = E.run_month(days, DL, today[:7], live=True)
+    log(f"CHECK month pts {mpts:+.0f} stopped {stopped}")
+    for t in trades:
+        if t["D"] == today:
+            log(f"CHECK TRADE {t['nm']} side {t['side']} em {hhmm(t['em'])} e {t['e']:.1f} R {t['R']:.1f} why {t['why']} xm {hhmm(t['xm'])}")
+
 def live(obj):
     mark_run()
     hist = setup_days(obj)
@@ -399,6 +419,8 @@ def main():
         bo = find_option(k, typ)
         ot = f"{bo[1]['symbol']} = Rs {opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
         tg(f"✅ PDH/PDL bot connected!\nNIFTY {p}\nITM 300 CE: {ot}")
+    elif MODE == "check":
+        check_today(obj)
     elif MODE == "demo":
         demo(obj)
     elif MODE == "replay":
