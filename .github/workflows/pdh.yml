@@ -17,6 +17,9 @@ on:
           - 'replay'
           - 'backtest'
         default: 'no'
+concurrency:
+  group: pdh-${{ (github.event.schedule == '5 7 * * 1-5' || github.event.inputs.test == 'p2') && 'p2' || ((github.event.schedule != '' || github.event.inputs.test == 'p1' || github.event.inputs.test == 'no') && 'p1' || github.run_id) }}
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:

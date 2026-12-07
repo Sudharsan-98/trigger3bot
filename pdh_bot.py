@@ -304,6 +304,8 @@ def live(obj):
     hist.pop(today, None)
     month = today[:7]
     load_scrips()
+    if mins(now()) >= END_MIN:
+        log("started after end time - nothing to do"); return
     if RESP_START == 0:
         tg(f"✅ PDH bot ON ({now():%d %b})")
     sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
