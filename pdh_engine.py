@@ -9,13 +9,13 @@ DEFAULT_Q = dict(near=30, nearRej=50, W=20, strong=0.5, buf=15, maxR=100, capR=8
 
 # final strategy settings (point values are for NIFTY 25,000 and get scaled by k)
 FINAL = dict(oneSL=False, partial=False, be=1, maxtr=2, n=20, noBD=True, last=870, ts=1, vf=1,
-             chop=4, room=1, mom2=1, bncL=1, sx=1)
+             chop=4, room=1, mom2=1, bncL=1, sx=1, srRej=1)
 SCALED = dict(minR=35, near=30, nearRej=50, buf=15, maxR=100, capR=80, fcNear=30, fo=40, nearL=15)
 
 MONTH_STOP = -250   # stop trading for the month once month P&L (25k points, 1 lot, after costs) <= this
 COST_PTS = 5        # charges per lot in points (Rs 210)
 SETUP_NAME = {"brkUp": "PDH break (CE)", "bncH": "PDH bounce (CE)", "rejH": "PDH rejection (PE)",
-              "rejFC": "First candle low rejection (PE)", "bncL": "PDL bounce (PE)"}
+              "rejFC": "First candle low rejection (PE)", "bncL": "PDL bounce (PE)", "srRej": "Range high rejection (PE)"}
 
 
 def agg(b, n):
@@ -39,6 +39,20 @@ def month_k(days, DL, month):
         i0 = len(DL)
     prev = DL[max(0, i0 - 20):i0]
     return sum(days[d][-1]["c"] for d in prev) / len(prev) / 25000
+
+
+def range_levels(days, DL, i):
+    """Range-high rejection levels for day DL[i] (uses only past days).
+    Mother day = DL[i-2], else DL[i-3]: the first one whose high-low range contains the CLOSE of every day after it
+    (up to yesterday). Levels = that mother day's high and low."""
+    for q in (2, 3):
+        if i - q < 0:
+            continue
+        M = days[DL[i - q]]
+        mh = max(x["h"] for x in M); ml = min(x["l"] for x in M)
+        if all(ml <= days[d][-1]["c"] <= mh for d in DL[i - q + 1:i]):
+            return [mh, ml]
+    return []
 
 
 def params(k):
@@ -73,6 +87,7 @@ def run_day(days, DL, i, Q, live=False):
     pb = agg(p, 15)
     busy = 0; cnt = 0
     Qg = Q.get
+    LV = [v for v in range_levels(days, DL, i) if abs(v - H) > 15 and abs(v - L) > 15] if Qg("srRej") else []
     for j in range(len(b15)):
         r = b15[j]
         prev = b15[j - 1]["c"] if j > 0 else r["o"]
@@ -104,6 +119,13 @@ def run_day(days, DL, i, Q, live=False):
             wu = r["h"] - max(r["o"], r["c"]); bd = abs(r["c"] - r["o"])
             if r["h"] >= FL - Q["fcNear"] and r["c"] < FL and prev < FL and (r["c"] < r["o"] or wu >= bd):
                 sig.insert(0, ["rejFC", -1, FL, 0])
+        if not sig and LV:
+            ab = [v for v in LV if v > r["c"]]
+            if ab:
+                RL = min(ab)
+                if (r["h"] >= RL - Q["nearRej"] and prev < RL and r["c"] < r["o"]
+                        and (j < 1 or r["h"] >= max(z["h"] for z in b15[max(0, j - Q["rise"]):j]))):
+                    sig.append(["srRej", -1, RL, 0])
         if not sig:
             continue
         if abs(r["c"] - r["o"]) < Q["minBody"] * avg and not sig[0][0].endswith("FC"):

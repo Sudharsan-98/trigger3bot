@@ -1,4 +1,9 @@
-# PDH/PDL strategy – tested additions (saved 8 Dec 2026, NOT added to the bot yet)
+# PDH/PDL strategy – tested additions
+
+**8 Dec 2026: Addition 1 (range-high rejection PE) ADDED to the bot (pdh_engine.py, setup `srRej`).**
+Exact definition: mother day = DL[i-2], else DL[i-3] (first one whose high-low range contains every later close up to yesterday); levels = its high AND low, skipped if within 15 pts of PDH/PDL; srRej uses the nearest level above the 15m close, only when no other setup fires.
+Verified: JS on Dhan 2023-26 = 4642 pts / 275 trades; Python port = JS on 2015-22 data, 594/594 trades identical.
+Addition 2 (multi-day-high false break) is still NOT in the bot.
 
 Data: Dhan NIFTY 50 3-min, Jan 2023 – 8 Dec 2026 (1,030 days). Same engine/exits as the bot
 (15m signal, 3m entry, BE at 1R, +1R lock at 2R, 3R target, 1-hr time stop, 3:15 exit, -250 month stop, 5 pts cost/lot).
