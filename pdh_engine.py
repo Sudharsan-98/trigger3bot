@@ -9,13 +9,21 @@ DEFAULT_Q = dict(near=30, nearRej=50, W=20, strong=0.5, buf=15, maxR=100, capR=8
 
 # final strategy settings (point values are for NIFTY 25,000 and get scaled by k)
 FINAL = dict(oneSL=False, partial=False, be=1, maxtr=2, n=20, noBD=True, last=870, ts=1, vf=1,
-             chop=4, room=1, mom2=1, bncL=1, sx=1, srRej=1)
+             chop=4, room=1, mom2=1, bncL=1, sx=1, srRej=1, gapPE=1)
+REGIME_SETUPS = {"rejH", "brkUp", "bncH", "bncL"}   # setups that only worked in some market periods
+CORE_SETUPS = {"rejFC", "srRej"}                    # setups that worked in all 12 years
+ALL_SETUPS = REGIME_SETUPS | CORE_SETUPS
+ADAPTIVE = True        # regime setups ON only if they made money in the last 12 months (shadow run)
+APLUS_F15 = 0.6        # A+ day: first 15m range > 0.6 x 20-day avg day range, or open below PDL -> 2 lots
+GAP_LAST = 780         # gap-down PE: signal candle must close by 13:00
+GAP_RR = 3             # gap-down PE target = 3R
 SCALED = dict(minR=35, near=30, nearRej=50, buf=15, maxR=100, capR=80, fcNear=30, fo=40, nearL=15)
 
 MONTH_STOP = -250   # stop trading for the month once month P&L (25k points, 1 lot, after costs) <= this
 COST_PTS = 5        # charges per lot in points (Rs 210)
 SETUP_NAME = {"brkUp": "PDH break (CE)", "bncH": "PDH bounce (CE)", "rejH": "PDH rejection (PE)",
-              "rejFC": "First candle low rejection (PE)", "bncL": "PDL bounce (PE)", "srRej": "Range high rejection (PE)"}
+              "rejFC": "First candle low rejection (PE)", "bncL": "PDL bounce (PE)", "srRej": "Range high rejection (PE)",
+              "gapPE": "Gap-down breakdown (PE)"}
 
 
 def agg(b, n):
@@ -63,6 +71,49 @@ def params(k):
     return Q
 
 
+def aplus_lots(days, DL, i):
+    """2 lots on 'A+ days' (big first 15m candle or open below PDL), else 1"""
+    if i < 20:
+        return 1
+    b = days[DL[i]]; p = days[DL[i - 1]]
+    rg = lambda bb: max(x["h"] for x in bb) - min(x["l"] for x in bb)
+    avg = sum(rg(days[d]) / days[d][0]["o"] * 100 for d in DL[i - 20:i]) / 20
+    f15 = [x for x in b if x["m"] < 570]
+    if not f15 or avg <= 0:
+        return 1
+    o = b[0]["o"]
+    if o < min(x["l"] for x in p):
+        return 2
+    return 2 if rg(f15) / o * 100 / avg > APLUS_F15 else 1
+
+
+def gap_trade(b3, b15, r, H, live):
+    """gap-down day: first 15m candle fully below PDL, later 15m close below its low -> PE at that close.
+    SL = middle of first 15m candle, target 3R, else exit 15:12."""
+    f = b15[0]
+    k = b3[0]["o"] / 25000
+    e = r["c"]; sl = (f["h"] + f["l"]) / 2; R = sl - e
+    if R <= 5 * k or R > 150 * k:
+        return None
+    tg = e - GAP_RR * R
+    out = None; xm = None; why = None
+    for y in b3:
+        if y["m"] < r["end"]:
+            continue
+        if y["h"] >= sl:
+            out, xm, why = sl, y["m"] + 3, "SL"; break
+        if y["l"] <= tg:
+            out, xm, why = tg, y["m"] + 3, "TARGET"; break
+        if y["m"] >= 912:
+            out, xm, why = y["c"], y["m"] + 3, "EOD"; break
+    is_open = False
+    if out is None:
+        y = b3[-1]; out, xm = y["c"], y["m"] + 3
+        is_open = live; why = "OPEN" if live else "END"
+    return dict(nm="gapPE", side=-1, pts=2 * (e - out), e=e, R=R, sl=sl, t2=tg, csl=sl, em=r["end"], xm=xm, why=why,
+                be_m=None, lock_m=None, open=is_open, X=f["l"])
+
+
 def run_day(days, DL, i, Q, live=False):
     """Trades of day DL[i]. live=True: a trade still running at the last bar is returned with open=True."""
     out = []
@@ -88,12 +139,29 @@ def run_day(days, DL, i, Q, live=False):
     busy = 0; cnt = 0
     Qg = Q.get
     LV = [v for v in range_levels(days, DL, i) if abs(v - H) > 15 and abs(v - L) > 15] if Qg("srRej") else []
+    SETUPS = Qg("setups") or ALL_SETUPS
+    lots = aplus_lots(days, DL, i)
+    gap_day = Qg("gapPE") and len(b15) > 0 and b15[0]["h"] < L
+    gap_done = False
     for j in range(len(b15)):
         r = b15[j]
         prev = b15[j - 1]["c"] if j > 0 else r["o"]
-        if r["end"] > Q["last"] or cnt >= Q["maxtr"]:
+        if r["end"] > Q["last"]:
             break
         if r["end"] < busy:
+            continue
+        if (gap_day and not gap_done and j >= 1 and r["end"] <= GAP_LAST and b3[-1]["m"] + 3 >= r["end"]
+                and r["c"] < b15[0]["l"] and prev >= b15[0]["l"]):
+            gap_done = True
+            gt = gap_trade(b3, b15, r, H, live)
+            if gt:
+                gt.update(D=D, up=up, lots=lots, k=None)
+                out.append(gt)
+                if gt["open"]:
+                    return out
+                busy = gt["xm"]
+                continue
+        if cnt >= Q["maxtr"]:
             continue
         hist = (pb + b15[:j])[-20:]
         avg = sum(abs(z["c"] - z["o"]) for z in hist) / min(20, len(pb) + j)
@@ -126,6 +194,7 @@ def run_day(days, DL, i, Q, live=False):
                 if (r["h"] >= RL - Q["nearRej"] and prev < RL and r["c"] < r["o"]
                         and (j < 1 or r["h"] >= max(z["h"] for z in b15[max(0, j - Q["rise"]):j]))):
                     sig.append(["srRej", -1, RL, 0])
+        sig = [z for z in sig if z[0] in SETUPS]
         if not sig:
             continue
         if abs(r["c"] - r["o"]) < Q["minBody"] * avg and not sig[0][0].endswith("FC"):
@@ -222,7 +291,7 @@ def run_day(days, DL, i, Q, live=False):
                 pts = 2 * (y["c"] - e) * side; xt = y["m"]; why = "OPEN" if live else "END"
             out.append(dict(D=D, nm=nm, side=side, pts=pts, e=e, R=R, sl=sl, t2=t2, csl=csl, em=q["m"] + 3,
                             xm=xt + 3, why=why, be_m=None if be_m is None else be_m + 3,
-                            lock_m=None if lock_m is None else lock_m + 3, open=is_open, up=up, X=X))
+                            lock_m=None if lock_m is None else lock_m + 3, open=is_open, up=up, X=X, lots=lots))
             if is_open:
                 return out
             busy = xt + 3; cnt += 1
@@ -230,10 +299,40 @@ def run_day(days, DL, i, Q, live=False):
     return out
 
 
-def run_month(days, DL, month, upto=None, live=False):
-    """All trades of a month (monthly stop applied). upto: last day to include. Returns (trades, month_pts, stopped)."""
+def regime_on(days, DL, month):
+    """adaptive rule: regime setups ON this month if they made > 0 pts (1 lot, after costs) in the
+    previous 12 months (shadow run of all setups, no gap trade, no monthly stop)."""
+    months = sorted({d[:7] for d in DL if d[:7] < month})
+    months = [m for m in months if DL.index(next(d for d in DL if d.startswith(m))) >= 21]
+    if len(months) < 12:
+        return False
+    tot = 0.0
+    for m in months[-12:]:
+        key = (id(days), m, len(DL))
+        if key not in _SHADOW:
+            k = month_k(days, DL, m); Q = params(k); Q["gapPE"] = 0; v = 0.0
+            for i, D in enumerate(DL):
+                if D.startswith(m):
+                    for t in run_day(days, DL, i, Q):
+                        if t["nm"] in REGIME_SETUPS:
+                            v += (t["pts"] / k - 2 * COST_PTS) / 2
+            _SHADOW[key] = v
+        tot += _SHADOW[key]
+    return tot > 0
+
+
+_SHADOW = {}
+
+
+def run_month(days, DL, month, upto=None, live=False, regime=None):
+    """All trades of a month (monthly stop applied). upto: last day to include. Returns (trades, month_pts, stopped).
+    regime: True/False (regime setups on/off); None = work it out from the last 12 months (needs ~13 months of days)."""
     k = month_k(days, DL, month)
     Q = params(k)
+    if ADAPTIVE:
+        if regime is None:
+            regime = regime_on(days, DL, month)
+        Q["setups"] = ALL_SETUPS if regime else CORE_SETUPS
     trades = []; c = 0.0; stopped = False
     for i, D in enumerate(DL):
         if not D.startswith(month) or (upto and D > upto):

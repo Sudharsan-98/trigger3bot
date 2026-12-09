@@ -1,6 +1,6 @@
 # PDH/PDL live signal bot (NIFTY 50) -> Telegram.  Does NOT place orders.
 # Strategy logic: pdh_engine.py (same code as the 2023-2026 backtest).
-# Data: Angel One SmartAPI 3-min candles.  Option: ITM 300, nearest expiry, 1 lot = 65.
+# Data: Angel One SmartAPI 3-min candles.  Option: nearest expiry, ITM depth by days to expiry, 1 lot = 65.
 import os, sys, time, json, datetime as dt
 import requests, pyotp
 import pdh_engine as E
@@ -8,8 +8,13 @@ import pdh_engine as E
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 NIFTY_TOKEN, NIFTY_SYM = "99926000", "Nifty 50"
 LOT = 65
-DELTA = 0.8          # ITM 300 option moves ~0.8 x NIFTY (only for the "approx" option SL/target lines)
-ITM = 300
+# strike depth by calendar days to expiry (Tue expiry): Wed ITM 100, Thu ITM 150, Fri/Mon/Tue ITM 200
+def itm_depth(dte):
+    return 100 if dte >= 6 else 150 if dte == 5 else 200
+# approx option move per 1 NIFTY point (only for the option SL / target price lines)
+def delta_for(depth, dte):
+    return 0.85 if dte <= 1 else {100: 0.65, 150: 0.7, 200: 0.75}.get(depth, 0.75)
+HIST_DAYS = 420      # ~13 months of 3-min history: needed for the 12-month adaptive rule
 
 def env(k):
     return os.environ.get(k, "").strip()
@@ -180,33 +185,63 @@ def opt_price_on(obj, r, day, m):
     except Exception:
         return None
 
-def strike_for(e, side):
+def nearest_expiry(ref=None):
+    today = ref or now().date(); best = None
+    for r in load_scrips():
+        try:
+            exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
+            if exp >= today and (best is None or exp < best):
+                best = exp
+        except Exception:
+            continue
+    return best
+
+def strike_for(e, side, ref=None):
+    """returns (strike, CE/PE, itm depth, days to expiry)"""
+    today = ref or now().date()
+    exp = nearest_expiry(today)
+    dte = (exp - today).days if exp else 3
+    depth = itm_depth(dte)
     atm = round(e / 50) * 50
-    return (atm - ITM, "CE") if side == 1 else (atm + ITM, "PE")
+    return ((atm - depth, "CE") if side == 1 else (atm + depth, "PE")) + (depth, dte)
 
 # ---------------- messages ----------------
-WHY = {"TARGET": "TARGET 🎯", "SL": "SL ❌", "BE": "BREAKEVEN", "LOCK": "+1R LOCK 🔒", "TIME": "TIME (1 hr)", "EOD": "3:15"}
+WHY = {"TARGET": "Target hit 🎯", "SL": "SL hit ❌", "BE": "SL at entry (no loss)", "LOCK": "Locked profit 🔒",
+       "TIME": "1 hour no move", "EOD": "Day end 3:15"}
+
+def lots_of(t):
+    return t.get("lots", 1) or 1
 
 def entry_msg(t, o, late):
     side = t["side"]; R = t["R"]; e = t["e"]
-    k, typ = strike_for(e, side)
+    k, typ, depth, dte = strike_for(e, side, dt.date.fromisoformat(t["D"]))
+    d = delta_for(depth, dte)
     name = f"{o['exp']:%d%b} {k} {typ}".upper() if o.get("exp") else f"{k} {typ}"
-    px = o.get("px")
-    head = ("⚠️ LATE " if late else "") + ("🟢" if side == 1 else "🔴")
-    l1 = f"{head} BUY {name} @ Rs {px:.0f}" if px else f"{head} BUY {name}"
-    l2 = (f"SL Rs {max(px - DELTA * R, 0):.0f} ({DELTA * R / px * 100:.0f}%) | TGT Rs {px + DELTA * 3 * R:.0f} ({DELTA * 3 * R / px * 100:.0f}%)"
-          if px else "")
-    l3 = f"NIFTY {e:.0f} | SL {t['sl']:.0f} | TGT {t['t2']:.0f}"
-    return "\n".join(x for x in (l1, l2, l3) if x)
+    px = o.get("px"); n = lots_of(t)
+    head = ("⚠️ LATE - " if late else "") + ("🟢 BUY CE" if side == 1 else "🔴 BUY PE") + f" - {n} LOT"
+    lines = [head, name]
+    if px:
+        lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * R, 0):.0f}  |  Target: ₹{px + d * abs(t['t2'] - e):.0f}"]
+    lines.append(f"(NIFTY {e:.0f} | SL {t['sl']:.0f} | Target {t['t2']:.0f})")
+    return "\n".join(lines)
 
 def exit_msg(t, o, cur_opt):
-    pts = t["pts"] / 2
+    n = lots_of(t)
     l1 = f"⏹ EXIT NOW - {WHY.get(t['why'], t['why'])}"
     if cur_opt and o.get("px"):
-        l2 = f"Rs {o['px']:.0f} → {cur_opt:.0f} = Rs {(cur_opt - o['px']) * LOT:+,.0f}"
+        pl = (cur_opt - o['px']) * LOT * n
+        l2 = f"₹{o['px']:.0f} → ₹{cur_opt:.0f} = {'+' if pl >= 0 else '-'}₹{abs(pl):,.0f} ({n} lot)"
     else:
-        l2 = f"NIFTY {pts:+.0f} pts"
+        l2 = f"NIFTY {t['pts'] / 2:+.0f} points"
     return l1 + "\n" + l2
+
+def be_msg(t, o, cur):
+    return f"✅ SL-ஐ entry price-க்கு மாத்துங்க" + (f" (₹{o['px']:.0f})" if o.get("px") else "") + (f"\nNow ₹{cur:.0f}" if cur else "")
+
+def lock_msg(t, o, cur):
+    k, typ, depth, dte = strike_for(t["e"], t["side"], dt.date.fromisoformat(t["D"]))
+    lv = f"₹{o['px'] + delta_for(depth, dte) * t['R']:.0f}" if o.get("px") else f"NIFTY {t['e'] + t['side'] * t['R']:.0f}"
+    return f"🔒 SL-ஐ {lv}-க்கு மாத்துங்க (profit lock)" + (f"\nNow ₹{cur:.0f}" if cur else "")
 
 # ---------------- trade log (saved in GitHub: data/pdh_trades.csv) ----------------
 TRADE_LOG = os.path.join("data", "pdh_trades.csv")
@@ -214,16 +249,16 @@ TRADE_LOG = os.path.join("data", "pdh_trades.csv")
 def save_trade(t, o, cur_opt):
     os.makedirs("data", exist_ok=True)
     new = not os.path.exists(TRADE_LOG)
-    k, typ = strike_for(t["e"], t["side"])
+    k, typ, depth, dte = strike_for(t["e"], t["side"], dt.date.fromisoformat(t["D"]))
     sym = o["r"]["symbol"] if o.get("r") else f"{k}{typ}"
     pts = t["pts"] / 2
     op_in, op_out = o.get("px"), cur_opt
-    rs = round((op_out - op_in) * LOT) if (op_in and op_out) else ""
+    rs = round((op_out - op_in) * LOT * lots_of(t)) if (op_in and op_out) else ""
     with open(TRADE_LOG, "a", encoding="utf-8") as f:
         if new:
-            f.write("date,setup,type,option,entry_time,nifty_entry,risk_pts,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_1lot\n")
+            f.write("date,setup,type,option,entry_time,nifty_entry,risk_pts,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_total,lots\n")
         f.write(f"{t['D']},{t['nm']},{typ},{sym},{hhmm(t['em'])},{t['e']:.1f},{t['R']:.1f},{hhmm(t['xm'])},{t['why']},"
-                f"{pts:+.1f},{op_in or ''},{op_out or ''},{rs}\n")
+                f"{pts:+.1f},{op_in or ''},{op_out or ''},{rs},{lots_of(t)}\n")
 
 def mark_run():
     os.makedirs("data", exist_ok=True)
@@ -232,7 +267,7 @@ def mark_run():
 
 # ---------------- modes ----------------
 def setup_days(obj):
-    hist = history(obj, 75)
+    hist = history(obj, HIST_DAYS)
     if len(hist) < 25:
         raise RuntimeError(f"history too short: {len(hist)} days")
     return hist
@@ -251,7 +286,7 @@ def replay(obj, n_days=10):
             p = t["pts"] / 2
             tot += p - E.COST_PTS
             typ = "CE" if t["side"] == 1 else "PE"
-            lines.append(f"{t['D'][5:]} {hhmm(t['em'])} {typ} {t['nm']} @ {t['e']:.0f}  R {t['R']:.0f}  ->  {t['why']} {hhmm(t['xm'])}  {p:+.0f}")
+            lines.append(f"{t['D'][5:]} {hhmm(t['em'])} {typ} {t['nm']} x{t.get('lots', 1)} @ {t['e']:.0f}  R {t['R']:.0f}  ->  {t['why']} {hhmm(t['xm'])}  {p:+.0f}")
         if st:
             lines.append(f"{mth}: monthly stop (-250) hit")
     lines.append(f"Total (1 lot, charges kazhichu): {tot:+.0f} NIFTY points")
@@ -259,16 +294,16 @@ def replay(obj, n_days=10):
 
 def backtest(obj):
     """monthly result for the last ~6 months on Angel data (compare with the Dhan backtest)"""
-    days = history(obj, 230)
+    days = history(obj, 600)
     DL = sorted(days)
-    lines = ["BACKTEST (Angel 3m data) - month | trades | NIFTY points (1 lot, after charges)"]
+    lines = ["BACKTEST (Angel 3m data) - month | trades | NIFTY points (2 lots on A+ days, after charges)"]
     for mth in sorted({d[:7] for d in DL})[1:]:
         if DL.index(next(d for d in DL if d.startswith(mth))) < 21:
             continue
         tr, c, st = E.run_month(days, DL, mth)
-        real = sum(t["pts"] / 2 - E.COST_PTS for t in tr)
+        real = sum((t["pts"] / 2 - E.COST_PTS) * t.get("lots", 1) for t in tr)
         for t in tr:
-            log(f"BT {t['D']} {hhmm(t['em'])} {t['nm']} {t['side']} e {t['e']:.1f} R {t['R']:.1f} {t['why']} {hhmm(t['xm'])} {t['pts'] / 2:+.1f}")
+            log(f"BT {t['D']} {hhmm(t['em'])} {t['nm']} {t['side']} e {t['e']:.1f} R {t['R']:.1f} {t['why']} {hhmm(t['xm'])} {t['pts'] / 2:+.1f} lots {t.get('lots', 1)}")
         lines.append(f"{mth}: {len(tr)} | {real:+.0f}" + ("  (month stop)" if st else ""))
     tg("\n".join(lines))
 
@@ -280,7 +315,7 @@ def demo(obj, month=None):
     trades, _, _ = E.run_month(days, DL, month)
     tg(f"🧪 TEST - {month} trades, live messages maadhiri (real trade illa)")
     for t in trades:
-        k, typ = strike_for(t["e"], t["side"])
+        k, typ, _, _ = strike_for(t["e"], t["side"], dt.date.fromisoformat(t["D"]))
         bo = find_option(k, typ, dt.date.fromisoformat(t["D"]))
         o = {}
         if bo:
@@ -290,10 +325,10 @@ def demo(obj, month=None):
         tg(f"📅 {day} {hhmm(t['em'])}\n" + entry_msg(t, o, False)); time.sleep(2)
         if t["be_m"] and t["xm"] > t["be_m"]:
             cur = px(t["be_m"])
-            tg(f"📅 {day} {hhmm(t['be_m'])}\n✅ SL → ENTRY (NIFTY {t['e']:.0f})" + (f" | Rs {cur:.0f}" if cur else "")); time.sleep(2)
+            tg(f"📅 {day} {hhmm(t['be_m'])}\n" + be_msg(t, o, cur)); time.sleep(2)
         if t["lock_m"] and t["xm"] > t["lock_m"]:
             cur = px(t["lock_m"])
-            tg(f"📅 {day} {hhmm(t['lock_m'])}\n🔒 SL → NIFTY {t['e'] + t['side'] * t['R']:.0f} (+1R lock)" + (f" | Rs {cur:.0f}" if cur else "")); time.sleep(2)
+            tg(f"📅 {day} {hhmm(t['lock_m'])}\n" + lock_msg(t, o, cur)); time.sleep(2)
         tg(f"📅 {day} {hhmm(t['xm'])}\n" + exit_msg(t, o, px(t["xm"]))); time.sleep(2)
     tg(f"🧪 TEST mudinjathu - {len(trades)} trades")
 
@@ -324,10 +359,13 @@ def live(obj):
     hist.pop(today, None)
     month = today[:7]
     load_scrips()
+    DLh = sorted(hist)
+    regime = E.regime_on(hist, DLh, month)
+    log(f"adaptive rule: all setups {'ON' if regime else 'OFF (only rejFC + srRej)'} this month")
     if mins(now()) >= END_MIN:
         log("started after end time - nothing to do"); return
     if RESP_START == 0:
-        tg(f"✅ PDH bot ON ({now():%d %b})")
+        tg(f"✅ Bot ON ({now():%d %b})")
     sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
     while True:
         try:
@@ -349,19 +387,19 @@ def live(obj):
             last_bar = bars[-1]["m"]
             days = dict(hist); days[today] = bars
             DL = sorted(days)
-            trades, mpts, stopped = E.run_month(days, DL, month, live=True)
+            trades, mpts, stopped = E.run_month(days, DL, month, live=True, regime=regime)
             prior_stop = False
             if stopped and not any(t["D"] == today for t in trades):
                 prior_stop = True
             if prior_stop and not stop_sent:
                 stop_sent = True
                 if RESP_START == 0:
-                    tg("⛔ Monthly stop hit - indha maasam trade illa")
+                    tg("⛔ Monthly loss limit hit - indha maasam trade illa")
             for t in [x for x in trades if x["D"] == today]:
                 key = t["em"]
                 o = opts.setdefault(key, {})
                 if not o:
-                    k, typ = strike_for(t["e"], t["side"])
+                    k, typ, _, _ = strike_for(t["e"], t["side"])
                     bo = find_option(k, typ)
                     if bo:
                         o.update(r=bo[1], exp=bo[0])
@@ -377,12 +415,12 @@ def live(obj):
                     sent.add(("b", key))
                     if t["be_m"] >= RESP_START and (t["open"] or t["xm"] > t["be_m"]):
                         cur = opt_ltp(obj, o["r"]) if o.get("r") else None
-                        tg(f"✅ SL → ENTRY (NIFTY {t['e']:.0f})" + (f" | Rs {cur:.0f}" if cur else ""))
+                        tg(be_msg(t, o, cur))
                 if t["lock_m"] and ("l", key) not in sent:
                     sent.add(("l", key))
                     if t["lock_m"] >= RESP_START and (t["open"] or t["xm"] > t["lock_m"]):
                         cur = opt_ltp(obj, o["r"]) if o.get("r") else None
-                        tg(f"🔒 SL → NIFTY {t['e'] + t['side'] * t['R']:.0f} (+1R lock)" + (f" | Rs {cur:.0f}" if cur else ""))
+                        tg(lock_msg(t, o, cur))
                 if not t["open"] and ("x", key) not in sent:
                     sent.add(("x", key))
                     if t["xm"] >= RESP_START:
@@ -408,17 +446,17 @@ def live(obj):
         wait = (3 - (t.minute % 3)) * 60 - t.second + 8
         time.sleep(max(5, min(wait, 190)))
     if END_MIN >= 920:
-        tg("PDH bot OFF")
+        tg("Bot OFF")
 
 def main():
     obj = angel_login()
     log(f"Angel login OK, mode {MODE}")
     if MODE == "yes":
         p = obj.ltpData("NSE", NIFTY_SYM, NIFTY_TOKEN)["data"]["ltp"]
-        k, typ = strike_for(float(p), 1)
+        k, typ, depth, dte = strike_for(float(p), 1)
         bo = find_option(k, typ)
-        ot = f"{bo[1]['symbol']} = Rs {opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
-        tg(f"✅ PDH/PDL bot connected!\nNIFTY {p}\nITM 300 CE: {ot}")
+        ot = f"{bo[1]['symbol']} = ₹{opt_ltp(obj, bo[1])}" if bo else "option kidaikkala"
+        tg(f"✅ Bot connected!\nNIFTY {p}\nToday ITM {depth} ({dte} days to expiry): {ot}")
     elif MODE == "check":
         check_today(obj)
     elif MODE == "demo":
