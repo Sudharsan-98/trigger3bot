@@ -1,6 +1,11 @@
 name: nifty-data
 on:
   workflow_dispatch:
+    inputs:
+      interval:
+        type: choice
+        options: ['THREE_MINUTE', 'FIVE_MINUTE', 'ONE_MINUTE']
+        default: 'THREE_MINUTE'
 permissions:
   contents: write
 jobs:
@@ -19,11 +24,12 @@ jobs:
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
           TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+          INTERVAL: ${{ github.event.inputs.interval }}
       - name: Save data
         run: |
           git config user.name "pdh-bot"
           git config user.email "pdh-bot@users.noreply.github.com"
-          git add data/nifty3m.csv.gz
+          git add data/nifty*.csv.gz
           git commit -m "nifty 3m data" || exit 0
           git pull --rebase origin main
           git push origin HEAD:main
