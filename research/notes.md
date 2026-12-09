@@ -59,3 +59,10 @@ Pivot test (14k 5m pivots 2023-26): turning points are NOT closer to PDH/PDL, pr
 Big-day predictors (consistent 2015-22 and 2023-26): first-15m range / 20-day avg day range > 0.6 → 51-57% big days (vs 14% when <0.2); open below PDL → bigger days; open above PDH → smaller; last-3-day vol high → bigger; NR4 'calm before storm' = no effect; weekday = no effect.
 Bot trades on "A+ days" (f15 range >0.6×avg OR open below PDL): 171 trades, avg +18.4, old +1835 / new +1305, + in 10/12 yrs. Other days avg +1.1 (old −2479, new +3215).
 IDEA (not applied): 2 lots on A+ days, 1 lot otherwise → 12y 3876 → 7016 pts, trade-level dd −1556 → −1369.
+
+## 10 Dec 2026 – combined test of the 3 saved ideas (NOT in bot)
+12 yrs (2015–Feb22 Dhan 3m + 2023–26 Angel 3m), pts 25k-scaled after costs, monthly stop −250 on 1-lot basis:
+NOW 3876 (old −644 / new 4521, monthly dd −1325, 7/12 yrs +)
++adaptive 5692 (1229/4462, dd −873) | +gapPE (SL mid, 3R) 5136 | +A+ 2 lots 7016 (dd −1364) | adaptive+gap 6624 (dd −1006)
+ALL THREE 10917 (old 4486 / new 6430, dd −1231, 8/12 yrs +; losing yrs 2016 −70, 2017 −455, 2019 −76, 2023 −218)
+Caveat: all three ideas found on the same 12 years (in-sample).
