@@ -53,3 +53,9 @@ SL: middle of first candle, or signal candle high+5 (both fine). Exit: hold to 1
 12 yrs (Dhan 3m 2015–22 + Angel 3m 2023–26): 26/36 SL/target/time variants positive in BOTH periods. e.g. SL mid, EOD: 125 trades, old +2220, new +460; SL candle-high, EOD: old +3073, new +536.
 ~10 trades/year. 36 of 125 days already have a bot trade. Bot 3876 → +1198 if only taken on non-bot days, +2680 if all.
 Gap-UP CE mirror: inconsistent (new −528..−703) → rejected.
+
+## 10 Dec 2026 – big-day analysis (saved, NOT in bot)
+Pivot test (14k 5m pivots 2023-26): turning points are NOT closer to PDH/PDL, prev-day swings, 1st-15m H/L, round 100s, open/PDC than random prices → levels are not reversal magnets.
+Big-day predictors (consistent 2015-22 and 2023-26): first-15m range / 20-day avg day range > 0.6 → 51-57% big days (vs 14% when <0.2); open below PDL → bigger days; open above PDH → smaller; last-3-day vol high → bigger; NR4 'calm before storm' = no effect; weekday = no effect.
+Bot trades on "A+ days" (f15 range >0.6×avg OR open below PDL): 171 trades, avg +18.4, old +1835 / new +1305, + in 10/12 yrs. Other days avg +1.1 (old −2479, new +3215).
+IDEA (not applied): 2 lots on A+ days, 1 lot otherwise → 12y 3876 → 7016 pts, trade-level dd −1556 → −1369.
