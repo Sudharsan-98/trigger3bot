@@ -66,3 +66,9 @@ NOW 3876 (old −644 / new 4521, monthly dd −1325, 7/12 yrs +)
 +adaptive 5692 (1229/4462, dd −873) | +gapPE (SL mid, 3R) 5136 | +A+ 2 lots 7016 (dd −1364) | adaptive+gap 6624 (dd −1006)
 ALL THREE 10917 (old 4486 / new 6430, dd −1231, 8/12 yrs +; losing yrs 2016 −70, 2017 −455, 2019 −76, 2023 −218)
 Caveat: all three ideas found on the same 12 years (in-sample).
+
+## 10 Dec 2026 – ADDED TO BOT (user asked): adaptive rule + gap-down PE + A+ 2 lots + strike by days-to-expiry
+Engine is causal (gap trade blocks later bot trades while open; checked live bar-by-bar == batch, 259 trades 2023-26).
+12 yrs: old setting 3876 reproduced; new 1 lot 8147 (dd −911, 10/12 yrs +); with A+ 2 lots 13962 (dd −1234).
+Strike: Wed ITM100, Thu ITM150, Fri/Mon/Tue ITM200 (calendar days to nearest expiry ≥6 / 5 / ≤4). Not tested on real option prices yet.
+Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra at start. Workflow/cron unchanged.
