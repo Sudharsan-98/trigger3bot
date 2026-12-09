@@ -1,0 +1,29 @@
+name: nifty-data
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install smartapi-python pyotp pandas requests logzero websocket-client
+      - run: python nifty_data.py
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          PIN: ${{ secrets.PIN }}
+          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+      - name: Save data
+        run: |
+          git config user.name "pdh-bot"
+          git config user.email "pdh-bot@users.noreply.github.com"
+          git add data/nifty3m.csv.gz
+          git commit -m "nifty 3m data" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main
