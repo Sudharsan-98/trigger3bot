@@ -46,3 +46,10 @@ Each month: if the 4 "regime" setups (rejH, brkUp, bncH, bncL) made >0 pts in th
 12 yrs: full 3876 (dd −1325) | core only 3465 (dd −979) | ADAPT N12 5692 (old +1229, new +4462, dd −873, 8/12 yrs +). N=3/6/9 also better (4371–5519). Needs bot to read 12+ months history (data/nifty3m.csv.gz + Angel).
 
 Rejected 9 Dec: 15m & 5m double top/bottom, HH/LL, pullback (gross ≈ 0, cost −5/trade); opening-range (first 15m) level bounce/reject/flip; prev-week H/L, 500 round numbers, prev-day close levels (only prev-week-high breakout CE slightly + both periods: +130/+70, tiny).
+
+## 10 Dec 2026 – GAP-DOWN PE candidate (saved, NOT in bot)
+Rule: first 15m candle entirely below PDL (gap down). Later 15m close below first-candle low (prev 15m close was >= it) → PE at that close, before 13:00. One trade/day.
+SL: middle of first candle, or signal candle high+5 (both fine). Exit: hold to 15:12 or 3R target. SL at first-candle HIGH (far) fails in 2015–22.
+12 yrs (Dhan 3m 2015–22 + Angel 3m 2023–26): 26/36 SL/target/time variants positive in BOTH periods. e.g. SL mid, EOD: 125 trades, old +2220, new +460; SL candle-high, EOD: old +3073, new +536.
+~10 trades/year. 36 of 125 days already have a bot trade. Bot 3876 → +1198 if only taken on non-bot days, +2680 if all.
+Gap-UP CE mirror: inconsistent (new −528..−703) → rejected.
