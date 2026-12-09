@@ -32,3 +32,17 @@ Real NIFTY points: 3965 -> 4368. Loss months 11 -> 12 of 48. Oct/Nov 2026: 375/5
 - Range-low reclaim CE, range break CE/PE, multi-day-low false break CE
 - Gap-up + PDH hold CE (caught 8 Dec +142 but 4-yr total fell to 4236)
 - Swing stocks (NIFTY 100, breakout & RSI-2 dip): no edge after costs
+
+## 9 Dec 2026 – research (NOT in bot)
+Data now in repo: data/nifty3m.csv.gz (Angel 3m, Sep 2022→), data/nifty5m.csv.gz (Angel 5m). Old 2015–Feb 2023 3m = local d3.json (Dhan).
+Bot strategy on Angel 3m 2023–26: 4521 pts (Dhan: 4642).
+
+**Old years check (2015–22): current bot = −644 pts (2023–26 +4521).**
+Per setup old / new: rejFC +1227/+1708, srRej +369/+246 (robust, both PE) | rejH −1108/+715, brkUp −505/+871, bncH −315/+327, bncL −313/+654 (only work in 2023–26).
+CE mirrors tested: bncFC old +472 / new −187, srBnc +245/−281 → rejected.
+
+**SAVED IDEA – adaptive regime rule (user said: save, do NOT add until told):**
+Each month: if the 4 "regime" setups (rejH, brkUp, bncH, bncL) made >0 pts in the last 12 months (shadow run of full strategy), run all 6 setups; else run only rejFC+srRej.
+12 yrs: full 3876 (dd −1325) | core only 3465 (dd −979) | ADAPT N12 5692 (old +1229, new +4462, dd −873, 8/12 yrs +). N=3/6/9 also better (4371–5519). Needs bot to read 12+ months history (data/nifty3m.csv.gz + Angel).
+
+Rejected 9 Dec: 15m & 5m double top/bottom, HH/LL, pullback (gross ≈ 0, cost −5/trade); opening-range (first 15m) level bounce/reject/flip; prev-week H/L, 500 round numbers, prev-day close levels (only prev-week-high breakout CE slightly + both periods: +130/+70, tiny).
