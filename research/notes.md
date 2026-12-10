@@ -93,3 +93,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   B 15m ORB hold: +671/+1199/-500 | -1,342.  C strong first 15m follow: +424/+971/-196 | +315.
   D 1hr break TG 2R: +392/+763/-386 | -1,219.  E 14:00 reversal: -140/-4/0 | -3,031.
 - Sideways filter on A not consistent on 2015-22 (2020 neg) -> use unfiltered.
+
+## Bot + 1hr breakout (A) combined, 2016-02..2026-12-09 (bot_plus_1hr.py; 25k pts, 1 lot base, cost 5)
+- Bot only: 674tr +11,881, maxDD -1,330, worst month -555, +years 9/11.
+- A only: 2,336tr +11,605, maxDD -2,522, +years 7/11; strong 2018-22, weak recently (2025 -589, 2026 -167).
+- Both (all): +23,486, maxDD -2,394, worst month -1,087, +years 8/11. A only on no-bot days: +17,318, DD -3,163.
+- Not added to bot (waiting for user).
