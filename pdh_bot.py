@@ -268,8 +268,8 @@ def fc_ready_msg(r):
             f"NIFTY {r['zone']:.0f}-க்கு திரும்ப வந்தா தான் BUY {typ}\n"
             f"{hhmm(r['until'])} வரை wait. இப்போ buy பண்ணாதீங்க")
 
-def fc_entry_msg(r, o, late):
-    k, typ, depth, dte = strike_for(r["e"], r["side"])
+def fc_entry_msg(r, o, late, ref=None):
+    k, typ, depth, dte = strike_for(r["e"], r["side"], ref)
     d = delta_for(depth, dte)
     name = f"{o['exp']:%d%b} {k} {typ}".upper() if o.get("exp") else f"{k} {typ}"
     lines = [FC_HEAD, ("⚠️ LATE - " if late else "") + f"✅ BUY {typ} NOW - {FC.FC_LOTS} LOT", name]
@@ -278,6 +278,9 @@ def fc_entry_msg(r, o, late):
         lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * r['R'], 0):.0f}  |  Target: ₹{px + d * abs(r['t2'] - r['e']):.0f}"]
     lines.append(f"(NIFTY {r['e']:.0f} | SL {r['sl']:.0f} | Target {r['t2']:.0f})")
     return "\n".join(lines)
+
+def fc_entry_msg_on(r, o, ref):
+    return fc_entry_msg(r, o, False, ref)
 
 def fc_exit_msg(r, o, cur):
     l2 = f"NIFTY {r['pts']:+.0f} points"
@@ -384,12 +387,12 @@ def backtest(obj):
     tg("\n".join(lines))
 
 def demo(obj, month=None):
-    """TEST: send this month's trades as the same live messages, in time order"""
+    """TEST: send this month's trades (PDH bot + first candle) as the same live messages, in time order"""
     days = setup_days(obj)
     DL = sorted(days)
     month = month or DL[-1][:7]
     trades, _, _ = E.run_month(days, DL, month)
-    tg(f"🧪 TEST - {month} trades, live messages maadhiri (real trade illa)")
+    ev = []                                   # (day, minute, order, message)
     for t in trades:
         k, typ, _, _ = strike_for(t["e"], t["side"], dt.date.fromisoformat(t["D"]))
         bo = find_option(k, typ, dt.date.fromisoformat(t["D"]))
@@ -397,16 +400,48 @@ def demo(obj, month=None):
         if bo:
             o = dict(r=bo[1], exp=bo[0], px=opt_price_on(obj, bo[1], t["D"], t["em"]))
         px = lambda m: opt_price_on(obj, o["r"], t["D"], m) if o.get("r") else None
-        day = dt.date.fromisoformat(t["D"]).strftime("%d %b")
-        tg(f"📅 {day} {hhmm(t['em'])}\n" + entry_msg(t, o, False)); time.sleep(2)
+        ev.append((t["D"], t["em"], 1, entry_msg(t, o, False)))
         if t["be_m"] and t["xm"] > t["be_m"]:
-            cur = px(t["be_m"])
-            tg(f"📅 {day} {hhmm(t['be_m'])}\n" + be_msg(t, o, cur)); time.sleep(2)
+            ev.append((t["D"], t["be_m"], 2, be_msg(t, o, px(t["be_m"]))))
         if t["lock_m"] and t["xm"] > t["lock_m"]:
-            cur = px(t["lock_m"])
-            tg(f"📅 {day} {hhmm(t['lock_m'])}\n" + lock_msg(t, o, cur)); time.sleep(2)
-        tg(f"📅 {day} {hhmm(t['xm'])}\n" + exit_msg(t, o, px(t["xm"]))); time.sleep(2)
-    tg(f"🧪 TEST mudinjathu - {len(trades)} trades")
+            ev.append((t["D"], t["lock_m"], 3, lock_msg(t, o, px(t["lock_m"]))))
+        ev.append((t["D"], t["xm"], 4, exit_msg(t, o, px(t["xm"]))))
+    nfc = 0
+    try:
+        start = dt.datetime.fromisoformat(month + "-01").replace(tzinfo=IST)
+        rows = get_candles(obj, "NSE", NIFTY_TOKEN, "ONE_MINUTE", start.replace(hour=9, minute=15), now())
+        byday = {}
+        for ts, o_, h, l, c, *_ in rows:
+            ts = dt.datetime.fromisoformat(ts).astimezone(IST); m = mins(ts)
+            if 555 <= m <= 929 and ts.date().isoformat() < now().date().isoformat():
+                byday.setdefault(ts.date().isoformat(), []).append(dict(o=float(o_), h=float(h), l=float(l), c=float(c), m=m, step=1))
+        for D in sorted(byday):
+            r = FC.fc_day(sorted(byday[D], key=lambda x: x["m"]))
+            if not r or r["state"] == "skip":
+                continue
+            ev.append((D, r["ready_m"], 0, fc_ready_msg(r)))
+            if r["state"] == "cancel":
+                ev.append((D, r.get("xm", r["until"]), 4, fc_cancel_msg(r))); continue
+            if r["state"] != "closed":
+                continue
+            nfc += 1
+            ref = dt.date.fromisoformat(D)
+            k, typ, depth, dte = strike_for(r["e"], r["side"], ref)
+            bo = find_option(k, typ, ref)
+            o = {}
+            if bo:
+                o = dict(r=bo[1], exp=bo[0], px=opt_price_on(obj, bo[1], D, r["em"] + 1))
+            r2 = dict(r)
+            ev.append((D, r["em"] + 1, 1, fc_entry_msg_on(r2, o, ref)))
+            cur = opt_price_on(obj, o["r"], D, r["xm"]) if o.get("r") else None
+            ev.append((D, r["xm"], 4, fc_exit_msg(r, o, cur)))
+    except Exception as e:
+        log("fc demo error " + repr(e)[:200])
+    tg(f"🧪 TEST - {month} trades, live messages maadhiri (real trade illa)")
+    for D, m, _, msg in sorted(ev, key=lambda x: (x[0], x[1], x[2])):
+        day = dt.date.fromisoformat(D).strftime("%d %b")
+        tg(f"📅 {day} {hhmm(m)}\n" + msg); time.sleep(2)
+    tg(f"🧪 TEST mudinjathu - PDH bot {len(trades)} trades, first candle {nfc} trades")
 
 def check_today(obj):
     """diagnostic: today's trades so far by the bot logic (Angel data), printed to the log only"""
