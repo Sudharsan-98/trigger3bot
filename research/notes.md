@@ -84,3 +84,12 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Rules: level reject/bounce (5-day H/L, PDH/PDL, Yday 1hr H/L, today 1hr H/L) + EMA9 cross + RSI50 cross + candle colour; after 9:45; SL signal candle +3; TG 30; max 3/day; only if |5-day move| < 1.5%. Cost 4.
 - Result: 988 trades, 10/48 months positive, total -5,640 pts (2 lots ≈ -₹4.77L). Every year negative. Price-scaled version also -5,189.
 - Without sideways filter: -7,981. Oct-Dec 2026 positive was luck/regime. REJECTED.
+
+## Q4-2026 5m move study (q4_moves.py, q4_ideas.py, ideaA_old.py) — 25k-scaled pts, cost 4
+- 135 legs >=70 pts Oct-Dec: 60 start in 9:xx, 46 start right at open; many begin with 15m H/L break.
+- Ideas (Q4 Oct/Nov/Dec | 2023-26 total):
+  A 1hr range break (first 5m close beyond 9:15-10:15 H/L, after 10:15, before 14:00), SL=1hr mid, hold to 15:15:
+     +250/+1009/-386 | +927 (3/4 yrs +, 25/48 months). 2015-22: +8,685 (6/8 yrs +, 2016/17 neg). ~41% win, ~+3.7 pts/trade. CANDIDATE.
+  B 15m ORB hold: +671/+1199/-500 | -1,342.  C strong first 15m follow: +424/+971/-196 | +315.
+  D 1hr break TG 2R: +392/+763/-386 | -1,219.  E 14:00 reversal: -140/-4/0 | -3,031.
+- Sideways filter on A not consistent on 2015-22 (2020 neg) -> use unfiltered.
