@@ -105,3 +105,12 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - 2023-26 hold to 15:15, SL other side: any break -3,638; quick break +1,214; quick+colour +39; quick+colour+1st<80 +1,067. Fixed TGs all negative.
 - 2015-22: any break +13,372; quick+colour +3,708 (6/8 yrs). Regime change: plain break worked old years, not now.
 - Verdict: quick+colour ≈ +3 pts/trade over 12 yrs, ~0 in 2023-26. Not tradable alone.
+
+## User's first-5m-candle method (his 5 marked trades, 11 Dec) — first5m_user.py  *** PROMISING ***
+- His trades: 30-Nov L, 1-Dec S (SL), 2-Dec S, 3-Dec S, 8-Dec L -> 4/5 target. SL just beyond broken 1st-candle level, TG ~3R.
+- Rule tested: 1st 5m candle H/L; first 5m close beyond (by 11:00); WAIT for retest back to level+10 (within 30 min, not through SL);
+  SL = level -/+5 (25k pts) => risk ~15; TG 3R; exit 15:15. Fill-bar target ignored (no look-ahead).
+- RETEST 3R: 2023-26 361tr +1,113 (4/4 yrs) | 2015-22 762tr +2,046 (6/8).
+- RETEST 3R + quick (break by 9:25) + colour: 2023-26 153tr 45% win +1,161 (4/4) | 2015-22 292tr +1,630 (7/8). 31/44 months +, worst month -89.
+- Immediate entry (no retest) loses everywhere. Retest is the key.
+- Next: check overlap with bot rejFC, then decide.
