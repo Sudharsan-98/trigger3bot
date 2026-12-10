@@ -444,6 +444,8 @@ def live(obj):
     log(f"adaptive rule: all setups {'ON' if regime else 'OFF (only rejFC + srRej)'} this month")
     if mins(now()) >= END_MIN:
         log("started after end time - nothing to do"); return
+    if mins(now()) < 500:
+        log("started before 8:20 (late GitHub schedule) - exit, the 9:05 run will handle today"); return
     if RESP_START == 0:
         tg(f"✅ Bot ON ({now():%d %b})")
     sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
