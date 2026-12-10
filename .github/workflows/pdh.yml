@@ -52,6 +52,10 @@ jobs:
             git config user.email "pdh-bot@users.noreply.github.com"
             git add data/pdh_*
             git commit -m "pdh bot $(date +%F)" || exit 0
-            git pull --rebase origin main
-            git push origin HEAD:main
+            # p1 and p2 can both save on the same day: trade log rows are merged (union), last-run file keeps the newest
+            for i in 1 2 3; do
+              git pull --rebase -X theirs origin main && git push origin HEAD:main && exit 0
+              git rebase --abort 2>/dev/null; sleep 5
+            done
+            echo "could not save trade log"
           fi
