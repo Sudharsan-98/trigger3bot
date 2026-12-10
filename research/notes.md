@@ -99,3 +99,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - A only: 2,336tr +11,605, maxDD -2,522, +years 7/11; strong 2018-22, weak recently (2025 -589, 2026 -167).
 - Both (all): +23,486, maxDD -2,394, worst month -1,087, +years 8/11. A only on no-bot days: +17,318, DD -3,163.
 - Not added to bot (waiting for user).
+
+## First 5m candle H/L break (user idea, 11 Dec) — first5m_break.py (25k pts, cost 4, entry next open after first close beyond)
+- Dec 2026 (8 days): quick break (by 9:25) in 1st-candle colour = 02,03,08 all ran 119-247; late/opposite-colour breaks failed (01,04,07,09).
+- 2023-26 hold to 15:15, SL other side: any break -3,638; quick break +1,214; quick+colour +39; quick+colour+1st<80 +1,067. Fixed TGs all negative.
+- 2015-22: any break +13,372; quick+colour +3,708 (6/8 yrs). Regime change: plain break worked old years, not now.
+- Verdict: quick+colour ≈ +3 pts/trade over 12 yrs, ~0 in 2023-26. Not tradable alone.
