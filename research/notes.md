@@ -72,3 +72,10 @@ Engine is causal (gap trade blocks later bot trades while open; checked live bar
 12 yrs: old setting 3876 reproduced; new 1 lot 8147 (dd −911, 10/12 yrs +); with A+ 2 lots 13962 (dd −1234).
 Strike: Wed ITM100, Thu ITM150, Fri/Mon/Tue ITM200 (calendar days to nearest expiry ≥6 / 5 / ≤4). Not tested on real option prices yet.
 Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra at start. Workflow/cron unchanged.
+
+## Video trader lot-size (10 Dec, 4 videos)
+- Trades seen: 7 lots +30 prem; 10 lots +30; 10 lots -15 (1h-low break only); 20 lots +30 (trendline+reversal+EMA+RSI, right after the loss); 22 lots +15.
+- Rule guess: more confirmations (zone + trendline + EMA9 + RSI50) -> double lots; also doubled right after a loss.
+- Test lotsize_confirm.py (5m, 2022-09..2026-12, levels PDH/PDL/3-day H-L/1st-hr H-L, EMA9 break, cost 4):
+  SL15/T30: conf0 win 31.6% avg -4.8 | conf1 32.6% -4.4 | conf2 34.4% -3.5 | conf3+ 38.9% -1.6 (247 tr). All negative after cost.
+  SL15/T20, SL10/T20, SL20/T40: same picture. More confirmations = slightly better, never positive.
