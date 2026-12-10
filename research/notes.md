@@ -114,3 +114,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - RETEST 3R + quick (break by 9:25) + colour: 2023-26 153tr 45% win +1,161 (4/4) | 2015-22 292tr +1,630 (7/8). 31/44 months +, worst month -89.
 - Immediate entry (no retest) loses everywhere. Retest is the key.
 - Next: check overlap with bot rejFC, then decide.
+- Bot + FC retest (quick+colour, 3R), 2016-02..2026-12-09 (bot_plus_fc.py, 3m->5m data, 1 lot units):
+  FC only 410tr +1,680, maxDD -250, worst month -100, +years 10/11 (~+4 pts/trade).
+  Bot only +11,881 DD -1,330 | Bot+FC +13,561 DD -1,188 worst month -541, +years 10/11. Only 4 time-overlaps; 79 FC days are also rejFC days.
+  FC without quick/colour: +1,258, 8/11 yrs -> keep filters.
