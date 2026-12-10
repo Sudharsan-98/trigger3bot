@@ -79,3 +79,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Test lotsize_confirm.py (5m, 2022-09..2026-12, levels PDH/PDL/3-day H-L/1st-hr H-L, EMA9 break, cost 4):
   SL15/T30: conf0 win 31.6% avg -4.8 | conf1 32.6% -4.4 | conf2 34.4% -3.5 | conf3+ 38.9% -1.6 (247 tr). All negative after cost.
   SL15/T20, SL10/T20, SL20/T40: same picture. More confirmations = slightly better, never positive.
+
+## Sideways 5m strategy (video-trader rules + sideways filter) — 2023-01..2026-12-09 (Angel 5m)
+- Rules: level reject/bounce (5-day H/L, PDH/PDL, Yday 1hr H/L, today 1hr H/L) + EMA9 cross + RSI50 cross + candle colour; after 9:45; SL signal candle +3; TG 30; max 3/day; only if |5-day move| < 1.5%. Cost 4.
+- Result: 988 trades, 10/48 months positive, total -5,640 pts (2 lots ≈ -₹4.77L). Every year negative. Price-scaled version also -5,189.
+- Without sideways filter: -7,981. Oct-Dec 2026 positive was luck/regime. REJECTED.
