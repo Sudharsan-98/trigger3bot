@@ -1,0 +1,378 @@
+//@version=6
+// PDH/PDL NIFTY strategy — same rules as the Telegram bot (15-min signal, 3-min entry)
+// Setups: rejFC, srRej (range high), PDH/PDL setups (rejH, brkUp, bncH, bncL), gap-down PE.
+// Qty: 2 on A+ days (big first 15m candle or open below PDL), else 1.
+// USE ON: NIFTY 50 index chart, 3-minute timeframe. Results in NIFTY points (cost 5 pts per qty per trade).
+strategy("PDH/PDL NIFTY (3m)", overlay = true, process_orders_on_close = true,
+     default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 2.5,
+     max_labels_count = 500, max_bars_back = 500)
+
+// ---------- fixed rules ----------
+LAST_SIG  = 870     // last 15m signal candle must end by 14:30
+MAXTR     = 2       // trades per day
+W_MIN     = 60      // entry window after the 15m signal (minutes)
+STRONG    = 0.5
+BIGM      = 2.5
+MINBODY   = 0.3
+FCM       = 2.5
+TOL       = 10.0
+CHOP      = 4
+SX        = 1.0     // 1 pt tolerance on SL / target
+MONTH_STOP = -250.0
+
+showLines = input.bool(true, "Show PDH / PDL lines")
+regimeOn  = input.bool(true, "PDH/PDL setups ON (bot decides this each month by the last-12-month rule; the Telegram 'Bot ON' run log says it)")
+useAplus  = input.bool(true, "2 qty on A+ days")
+GAP_LAST  = 780     // gap-down PE: signal 15m candle must close by 13:00
+
+// ---------- time & daily data ----------
+mday = hour(time, "Asia/Kolkata") * 60 + minute(time, "Asia/Kolkata")     // bar START minute (9:15 = 555)
+[pdH, pdL, upD, atr5, sma20p] = request.security(syminfo.tickerid, "D",
+     [high[1], low[1], close[1] > ta.sma(close, 20)[1], ta.sma((high - low) / open * 100, 5)[1], ta.sma(close, 20)[1]],
+     lookahead = barmerge.lookahead_on)
+[pdC, h2, l2, c2, h3, l3, rng20] = request.security(syminfo.tickerid, "D",
+     [close[1], high[2], low[2], close[2], high[3], low[3], ta.sma((high - low) / open * 100, 20)[1]],
+     lookahead = barmerge.lookahead_on)
+lo5 = ta.lowest(low, 5)
+hi5 = ta.highest(high, 5)
+
+var float k = na
+if timeframe.change("M") or na(k)
+    k := sma20p / 25000.0
+minR   = 35.0 * k
+nearH  = 30.0 * k
+nearRj = 50.0 * k
+buf    = 15.0 * k
+maxR   = 100.0 * k
+capR   = 80.0 * k
+fcNear = 30.0 * k
+foMin  = 40.0 * k
+nearL  = 15.0 * k
+
+// ---------- state ----------
+var o15 = array.new_float()
+var h15 = array.new_float()
+var l15 = array.new_float()
+var c15 = array.new_float()
+var s15 = array.new_int()
+var prevBody = array.new_float()
+var float dop = na
+var int busy = 0
+var int cnt = 0
+var bool stopSig = false
+// pending signals
+var pSide = array.new_int()
+var pX    = array.new_float()
+var pNeed = array.new_bool()
+var pTch  = array.new_bool()
+var pEnd  = array.new_int()
+var pNm   = array.new_string()
+// open trade
+var bool inTrade = false
+var int tSide = 0
+var float tE = na
+var float tR = na
+var float tCsl = na
+var float tT2 = na
+var float tMx = 0.0
+var int tNn = 0
+var string tNm = ""
+var bool beSent = false
+var bool lockSent = false
+var bool tGap = false
+var int tLots = 1
+// range-high levels (srRej) and day flags
+var float lvA = na
+var float lvB = na
+var bool gapDone = false
+var int lots = 1
+// month
+var float monthC = 0.0
+var bool monthStop = false
+
+if timeframe.change("M")
+    monthC := 0.0
+    monthStop := false
+
+// ---------- new day ----------
+if timeframe.change("D")
+    if array.size(o15) > 0
+        array.clear(prevBody)
+        for i = 0 to array.size(o15) - 1
+            array.push(prevBody, math.abs(array.get(c15, i) - array.get(o15, i)))
+    array.clear(o15), array.clear(h15), array.clear(l15), array.clear(c15), array.clear(s15)
+    array.clear(pSide), array.clear(pX), array.clear(pNeed), array.clear(pTch), array.clear(pEnd), array.clear(pNm)
+    dop := open
+    busy := 0
+    cnt := 0
+    stopSig := false
+    gapDone := false
+    lots := 1
+    // srRej levels: mother day 2 days back (if yesterday closed inside its range), else 3 days back
+    float mH = na
+    float mL = na
+    if pdC <= h2 and pdC >= l2
+        mH := h2, mL := l2
+    else if c2 <= h3 and c2 >= l3 and pdC <= h3 and pdC >= l3
+        mH := h3, mL := l3
+    lvA := not na(mH) and math.abs(mH - pdH) > 15 and math.abs(mH - pdL) > 15 ? mH : na
+    lvB := not na(mL) and math.abs(mL - pdH) > 15 and math.abs(mL - pdL) > 15 ? mL : na
+
+// ---------- 15m candle bookkeeping ----------
+k15 = 555 + math.floor((mday - 555) / 15) * 15
+if array.size(s15) == 0 or array.last(s15) != k15
+    array.push(o15, open), array.push(h15, high), array.push(l15, low), array.push(c15, close), array.push(s15, k15)
+else
+    n = array.size(s15) - 1
+    array.set(h15, n, math.max(array.get(h15, n), high))
+    array.set(l15, n, math.min(array.get(l15, n), low))
+    array.set(c15, n, close)
+closes15 = mday + 3 == k15 + 15
+
+// ---------- manage open trade ----------
+string why = ""
+float exitPts = na
+if inTrade and tGap
+    if high >= tCsl
+        exitPts := tE - tCsl
+        why := "SL"
+    else if low <= tT2
+        exitPts := tE - tT2
+        why := "TARGET"
+    else if mday >= 912
+        exitPts := tE - close
+        why := "EOD"
+    if why != ""
+        strategy.close_all(comment = why)
+        inTrade := false
+        tGap := false
+        busy := mday + 3
+        monthC += exitPts / k - 5
+        if monthC <= MONTH_STOP
+            monthStop := true
+        label.new(bar_index, low, why + " " + str.tostring(exitPts, "+#;-#"), style = label.style_label_up,
+             color = exitPts > 0 ? color.green : color.red, textcolor = color.white, size = size.small)
+        alert("⏹ EXIT NOW - " + why + " | NIFTY " + str.tostring(exitPts, "+#;-#") + " pts x" + str.tostring(tLots), alert.freq_once_per_bar_close)
+else if inTrade
+    tNn += 1
+    if (tSide == 1 and low <= tCsl + SX) or (tSide == -1 and high >= tCsl - SX)
+        exitPts := (tCsl - tE) * tSide
+        why := exitPts > 0.5 ? "LOCK" : (exitPts > -0.5 ? "BE" : "SL")
+    else
+        tMx := math.max(tMx, tSide == 1 ? high - tE : tE - low)
+        if tMx >= tR
+            tCsl := tSide == 1 ? math.max(tCsl, tE) : math.min(tCsl, tE)
+            if not beSent
+                beSent := true
+                alert("✅ SL → ENTRY (NIFTY " + str.tostring(tE, "#") + ")", alert.freq_once_per_bar_close)
+        if tMx >= 2 * tR
+            lv = tE + tSide * tR
+            tCsl := tSide == 1 ? math.max(tCsl, lv) : math.min(tCsl, lv)
+            if not lockSent
+                lockSent := true
+                alert("🔒 SL → NIFTY " + str.tostring(lv, "#") + " (+1R lock)", alert.freq_once_per_bar_close)
+        if (tSide == 1 and high >= tT2 + SX) or (tSide == -1 and low <= tT2 - SX)
+            exitPts := 3 * tR
+            why := "TARGET"
+        else if tNn >= 20 and tMx < 0.5 * tR
+            exitPts := (close - tE) * tSide
+            why := "TIME"
+        else if mday >= 912
+            exitPts := (close - tE) * tSide
+            why := "EOD"
+    if why != ""
+        strategy.close_all(comment = why)
+        inTrade := false
+        busy := mday + 3
+        cnt += 1
+        monthC += exitPts / k - 5
+        if monthC <= MONTH_STOP
+            monthStop := true
+        label.new(bar_index, tSide == 1 ? high : low, why + " " + str.tostring(exitPts, "+#;-#"),
+             style = tSide == 1 ? label.style_label_down : label.style_label_up,
+             color = exitPts > 0 ? color.green : color.red, textcolor = color.white, size = size.small)
+        alert("⏹ EXIT NOW - " + why + " | NIFTY " + str.tostring(exitPts, "+#;-#") + " pts x" + str.tostring(tLots), alert.freq_once_per_bar_close)
+else if array.size(pSide) > 0 and not monthStop
+    rg = high - low
+    int i = 0
+    bool entered = false
+    while i < array.size(pSide) and not entered
+        side = array.get(pSide, i)
+        X = array.get(pX, i)
+        sEnd = array.get(pEnd, i)
+        bool drop = false
+        bool tryIt = false
+        if mday >= sEnd + W_MIN
+            drop := true
+        else if mday >= sEnd and rg > 0
+            if array.get(pNeed, i)
+                if (X - close) * side > 15
+                    drop := true
+                else if (side == 1 and low <= X + TOL) or (side == -1 and high >= X - TOL)
+                    array.set(pTch, i, true)
+            if not drop and array.get(pTch, i)
+                ok = side == 1 ? (close > open and close > high[1] and close - open >= STRONG * rg) : (close < open and close < low[1] and open - close >= STRONG * rg)
+                tryIt := ok
+        if tryIt
+            n = array.size(s15)
+            zi = closes15 ? n - 1 : n - 2
+            e = close
+            sl = side == 1 ? array.get(l15, zi) - buf : array.get(h15, zi) + buf
+            R = (e - sl) * side
+            if R > capR
+                sl := side == 1 ? lo5 - 5 : hi5 + 5
+                R := (e - sl) * side
+            opp = side == -1 ? pdL : pdH
+            dist = (e - opp) * side * -1
+            if R < minR or R > maxR or (e - dop) * side < foMin or (dist > 0 and dist < R)
+                drop := true
+            else
+                entered := true
+                inTrade := true
+                tSide := side, tE := e, tR := R, tCsl := sl, tT2 := e + side * 3 * R, tMx := 0.0, tNn := 0
+                tNm := array.get(pNm, i)
+                beSent := false, lockSent := false, tGap := false, tLots := lots
+                strategy.entry(side == 1 ? "CE" : "PE", side == 1 ? strategy.long : strategy.short, qty = tLots, comment = tNm)
+                label.new(bar_index, side == 1 ? low : high, tNm + "\n" + (side == 1 ? "CE" : "PE") + " x" + str.tostring(tLots),
+                     style = side == 1 ? label.style_label_up : label.style_label_down,
+                     color = side == 1 ? color.green : color.red, textcolor = color.white, size = size.small)
+                alert((side == 1 ? "🟢 BUY CE" : "🔴 BUY PE") + " x" + str.tostring(tLots) +
+                     " | NIFTY " + str.tostring(e, "#") + " | SL " + str.tostring(sl, "#") + " | Target " + str.tostring(tT2, "#"),
+                     alert.freq_once_per_bar_close)
+        if drop
+            array.remove(pSide, i), array.remove(pX, i), array.remove(pNeed, i), array.remove(pTch, i), array.remove(pEnd, i), array.remove(pNm, i)
+        else
+            i += 1
+    if entered
+        array.clear(pSide), array.clear(pX), array.clear(pNeed), array.clear(pTch), array.clear(pEnd), array.clear(pNm)
+
+// keep broker SL / target orders in line with the rules
+if inTrade and not tGap
+    strategy.exit("x", stop = tSide == 1 ? tCsl + SX : tCsl - SX, limit = tSide == 1 ? tT2 + SX : tT2 - SX, comment_loss = "SL", comment_profit = "TARGET")
+if inTrade and tGap
+    strategy.exit("xg", stop = tCsl, limit = tT2, comment_loss = "SL", comment_profit = "TARGET")
+
+// ---------- 15m signal check ----------
+if closes15 and not stopSig and not na(pdH)
+    j = array.size(s15) - 1
+    rEnd = array.get(s15, j) + 15
+    if j == 0
+        // A+ day: big first 15m candle or open below PDL -> 2 qty
+        fr = (array.get(h15, 0) - array.get(l15, 0)) / dop * 100
+        lots := useAplus and (dop < pdL or (rng20 > 0 and fr / rng20 > 0.6)) ? 2 : 1
+    // gap-down PE: first 15m candle fully below PDL, later 15m close below its low
+    if not gapDone and j >= 1 and rEnd <= GAP_LAST and not inTrade and rEnd >= busy and not monthStop and array.size(pSide) == 0
+        gfH = array.get(h15, 0)
+        gfL = array.get(l15, 0)
+        gC = array.get(c15, j)
+        gPrev = array.get(c15, j - 1)
+        if gfH < pdL and gC < gfL and gPrev >= gfL
+            gapDone := true
+            gSl = (gfH + gfL) / 2
+            gR = gSl - gC
+            if gR > 5 * k and gR <= 150 * k
+                inTrade := true
+                tGap := true, tSide := -1, tE := gC, tR := gR, tCsl := gSl, tT2 := gC - 3 * gR, tNm := "gapPE", tLots := lots
+                strategy.entry("PE", strategy.short, qty = tLots, comment = "gapPE")
+                label.new(bar_index, high, "gapPE\nPE x" + str.tostring(tLots), style = label.style_label_down,
+                     color = color.purple, textcolor = color.white, size = size.small)
+                alert("🔴 BUY PE x" + str.tostring(tLots) + " (gap-down) | NIFTY " + str.tostring(gC, "#") + " | SL " + str.tostring(gSl, "#") +
+                     " | Target " + str.tostring(tT2, "#"), alert.freq_once_per_bar_close)
+    if rEnd > LAST_SIG
+        stopSig := true
+    else if not inTrade and rEnd >= busy and not monthStop and cnt < MAXTR
+        rO = array.get(o15, j)
+        rH = array.get(h15, j)
+        rL = array.get(l15, j)
+        rC = array.get(c15, j)
+        prev = j > 0 ? array.get(c15, j - 1) : rO
+        // average body of the last 20 15m candles (previous day + today before this one)
+        pn = array.size(prevBody)
+        tot = pn + j
+        nAvg = math.min(20, tot)
+        float sumB = 0.0
+        if nAvg > 0
+            for q = tot - nAvg to tot - 1
+                sumB += q < pn ? array.get(prevBody, q) : math.abs(array.get(c15, q - pn) - array.get(o15, q - pn))
+        avg = nAvg > 0 ? sumB / nAvg : 0.0
+        nP = math.min(20, pn)
+        float sumP = 0.0
+        if nP > 0
+            for q = pn - nP to pn - 1
+                sumP += array.get(prevBody, q)
+        pavg = nP > 0 ? sumP / nP : 0.0
+        H = pdH
+        L = pdL
+        up = upD
+        string nm = ""
+        int side = 0
+        float X = na
+        bool needRT = false
+        // first 15m candle low rejection (highest priority)
+        fO = array.get(o15, 0)
+        fC = array.get(c15, 0)
+        fL = array.get(l15, 0)
+        if j >= 2 and math.abs(fC - fO) > FCM * pavg and fC < fO
+            wu = rH - math.max(rO, rC)
+            bd = math.abs(rC - rO)
+            if rH >= fL - fcNear and rC < fL and prev < fL and (rC < rO or wu >= bd)
+                nm := "rejFC", side := -1, X := fL
+        if nm == ""
+            maxH2 = j >= 1 ? array.get(h15, j - 1) : rH
+            if j >= 2
+                maxH2 := math.max(maxH2, array.get(h15, j - 2))
+            if prev <= H and rC > H
+                nm := "brkUp", side := 1, X := H, needRT := not up
+            else if not up and rH >= L - nearL and rC < L and prev < L and rC < rO
+                nm := "bncL", side := -1, X := L
+            else if rH >= H - nearRj and rC < H and prev < H and rC < rO and (j < 1 or rH >= maxH2)
+                nm := "rejH", side := -1, X := H
+            else if up and rL <= H + nearH and rC > H and prev > H and rC > rO
+                nm := "bncH", side := 1, X := H
+        // PDH/PDL setups switched off this month -> drop them (srRej only checked when no setup fired at all)
+        bool anySig = nm != ""
+        if not regimeOn and (nm == "brkUp" or nm == "bncL" or nm == "rejH" or nm == "bncH")
+            nm := "", side := 0, X := na
+        if not anySig
+            float RL = na
+            if not na(lvA) and lvA > rC
+                RL := lvA
+            if not na(lvB) and lvB > rC and (na(RL) or lvB < RL)
+                RL := lvB
+            maxH2b = j >= 1 ? array.get(h15, j - 1) : rH
+            if j >= 2
+                maxH2b := math.max(maxH2b, array.get(h15, j - 2))
+            if not na(RL) and rH >= RL - nearRj and prev < RL and rC < rO and (j < 1 or rH >= maxH2b)
+                nm := "srRej", side := -1, X := RL
+        bool okSig = nm != ""
+        if okSig and math.abs(rC - rO) < MINBODY * avg and nm != "rejFC"
+            okSig := false
+        if okSig and up and (nm == "bncH" or nm == "rejH") and atr5 < 0.9
+            okSig := false
+        if okSig and j >= 2 and (array.get(c15, j - 1) - array.get(o15, j - 1)) * side < 0 and (array.get(c15, j - 2) - array.get(o15, j - 2)) * side < 0
+            okSig := false
+        if okSig and nm != "rejFC"
+            int cx = 0
+            if j > 0
+                for u = 0 to j - 1
+                    if array.get(h15, u) >= X and array.get(l15, u) <= X
+                        cx += 1
+            if cx >= CHOP
+                okSig := false
+            bigR = math.abs(rC - rO) > BIGM * avg
+            bigP = j > 0 ? math.abs(array.get(c15, j - 1) - array.get(o15, j - 1)) > BIGM * avg : false
+            if bigR or bigP
+                okSig := false
+        if okSig
+            array.push(pSide, side), array.push(pX, X), array.push(pNeed, needRT), array.push(pTch, not needRT)
+            array.push(pEnd, rEnd), array.push(pNm, nm)
+
+// ---------- plots ----------
+plot(showLines ? pdH : na, "PDH", color.green, 2, plot.style_linebr)
+plot(showLines ? pdL : na, "PDL", color.red, 2, plot.style_linebr)
+plot(inTrade ? tCsl : na, "SL", color.orange, 1, plot.style_linebr)
+plot(inTrade ? tT2 : na, "Target", color.aqua, 1, plot.style_linebr)
+plot(showLines ? lvA : na, "Range high (srRej)", color.purple, 1, plot.style_linebr)
+if barstate.islast and timeframe.period != "3"
+    label.new(bar_index, high, "Use 3-minute chart!", color = color.red, textcolor = color.white)
