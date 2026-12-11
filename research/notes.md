@@ -123,3 +123,11 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - CE (open<PDL, first 15m close back above PDL by 13:00): 148 trades. Best SL=reclaim candle low-5, TG 2R: +536 but only 7/13 yrs +, +737 from 2024 alone (rest negative). Other SL/TG variants negative.
 - PE mirror (open>PDH, 15m close back below PDH): 465 trades, all variants ~0 or negative, 4-5/13 yrs +.
 - REJECTED. Not added.
+
+## Gap-up / gap-down strategy (11 Dec) — gap_strats.py, gap_strats2.py, bot_plus_gap.py
+- Search 420 combos (gap size, OR15/30, fade/go, SL, exit), 2014-2026: 155 positive in both halves (gap days DO trend after OR break; ORB on all days doesn't).
+- Chosen (simple): |gap| >= 0.4% vs prev close; first 3m close beyond 15-min OR (9:15-9:30) before 12:00, either side; entry next open;
+  SL = other side of OR -/+3; TG 3R; exit 15:12. UP: 635tr avg +12 (both halves +); DN: 277tr avg +9.9 (both halves +).
+- Raw SL avg 139 pts -> DD -4,698. With R<=80 cap (2016-26): 185tr +2,543, DD -921, 7/11 yrs.
+  Bot+FC3 +16,920 DD -1,268 -> Bot+FC3+Gap(R<=80) +19,464 DD -1,383, 11/11 yrs. R<=100: +20,693 DD -1,546.
+- Not yet added (awaiting user).
