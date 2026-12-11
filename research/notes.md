@@ -118,3 +118,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   FC only 410tr +1,680, maxDD -250, worst month -100, +years 10/11 (~+4 pts/trade).
   Bot only +11,881 DD -1,330 | Bot+FC +13,561 DD -1,188 worst month -541, +years 10/11. Only 4 time-overlaps; 79 FC days are also rejFC days.
   FC without quick/colour: +1,258, 8/11 yrs -> keep filters.
+
+## Gap reclaim (11 Dec: gap-down below PDL, rallied back above PDL +150) — gap_reclaim.py, 2014-2026, 25k pts, cost 5
+- CE (open<PDL, first 15m close back above PDL by 13:00): 148 trades. Best SL=reclaim candle low-5, TG 2R: +536 but only 7/13 yrs +, +737 from 2024 alone (rest negative). Other SL/TG variants negative.
+- PE mirror (open>PDH, 15m close back below PDH): 465 trades, all variants ~0 or negative, 4-5/13 yrs +.
+- REJECTED. Not added.
