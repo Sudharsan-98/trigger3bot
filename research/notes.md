@@ -131,3 +131,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Raw SL avg 139 pts -> DD -4,698. With R<=80 cap (2016-26): 185tr +2,543, DD -921, 7/11 yrs.
   Bot+FC3 +16,920 DD -1,268 -> Bot+FC3+Gap(R<=80) +19,464 DD -1,383, 11/11 yrs. R<=100: +20,693 DD -1,546.
 - Not yet added (awaiting user).
+
+## Break+retest family (11 Dec) — retest_family.py, bot_plus_retest.py (3m->5m, 25k pts, cost 5)
+- 15m OR (9:15-9:30) break by 10:30 + retest (zone 10, SL lv-+5, TG 3R, wait 60): 1120tr avg +3.3, 15-20 +1493, 21-26 +2229, 11/13 yrs; 23:+577 24:+249 25:+244 26:+46.  *** CANDIDATE ***
+- PDH/PDL break+retest: 725tr avg +2.7, 10/13 yrs. 1hr range break+retest: ~0 (rejected). NR7 / inside day: small, ~0 recently.
+- Combined 2016-26: Bot+FC3 +16,920 DD -1,268 | +OR15 x1 +20,032 DD -1,359 | +OR15 x2 +23,144 DD -1,488 | +OR15 x3 +26,256 DD -1,684 (all 11/11 yrs).
+  OR15 alone x1: +3,112, DD -452, worst month -172, 10/11 yrs. Recommend x2.
