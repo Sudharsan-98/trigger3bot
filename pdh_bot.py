@@ -84,11 +84,11 @@ def angel_login():
         time.sleep(20)
     raise RuntimeError(f"Angel login failed: {last}")
 
-def get_candles(obj, exch, token, interval, start, end):
+def get_candles(obj, exch, token, interval, start, end, tries=5):
     p = {"exchange": exch, "symboltoken": token, "interval": interval,
          "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
     last = None
-    for k in range(5):
+    for k in range(tries):
         try:
             r = obj.getCandleData(p)
             if r and r.get("status"):
@@ -97,7 +97,7 @@ def get_candles(obj, exch, token, interval, start, end):
         except Exception as e:
             last = repr(e)[:200]
         log(f"candle retry {k + 1}: {last}")
-        time.sleep(5 + 5 * k)
+        time.sleep(min(60, 5 + 5 * k))
     raise RuntimeError(f"candle fetch failed: {last}")
 
 def to_bars(rows):
@@ -119,9 +119,9 @@ def history(obj, cal_days):
     cur = start
     while cur < end:
         nxt = min(cur + dt.timedelta(days=25), end)
-        rows += get_candles(obj, "NSE", NIFTY_TOKEN, "THREE_MINUTE", cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30))
+        rows += get_candles(obj, "NSE", NIFTY_TOKEN, "THREE_MINUTE", cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30), tries=15)
         cur = nxt + dt.timedelta(days=1)
-        time.sleep(0.5)
+        time.sleep(1.5)
     days = to_bars(rows)
     return {d: b for d, b in days.items() if len(b) >= 100}      # full sessions only (skips muhurat etc.)
 
