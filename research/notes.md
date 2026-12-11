@@ -172,3 +172,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - REALISTIC re-test (overnight_monthly.py): decide/enter 15:12 using range up to 15:12, exit 9:21 next day, cost 5 + theta 8.
   CE (top 25%): 2023-26 +2,703, 25/48 months +, every year + (23 +263, 24 +835, 25 +297, 26 +1,308); 2014-26 12/13 yrs +. ~+9.7/trade (half of the 15:30-entry version).
   PE (bottom 25%): 2023-26 -3,572, 12/13 yrs negative. PE+5d down also negative. CE+5d up: 2023-26 +2,256.
+
+## Dec-11 chart study (gap-down -> 9:55 high 25,754 -> pullback 25,633 -> 10:55-12:10 range 25,633-25,711 -> 12:15 breakout, no retest, to 25,950) — dec11_study.py
+- R1 midday tight range (10:30-12:00 <0.25/0.35/0.5%) break 12:00-13:30: avg +1.5..+2/tr, 2015-20 negative, 2021-26 positive, 5-8/13 yrs. Thin + regime-dependent. REJECTED.
+- R2 gap day: new day-extreme after 12:00 beyond PDL/PDH: negative. REJECTED.
+- Gap-reclaim rule would have SL'd on 11-Dec (10:00 entry, SL at 10:15). Retest rules can't catch it (no pullback after 12:15).
