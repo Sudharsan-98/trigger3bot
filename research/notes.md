@@ -147,3 +147,11 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - But: 2016-26 total +8,579 of which 2020 = +6,545 (COVID). Ex-2020 +2,034 / 10 yrs, 7/11 yrs +, DD -1,558.
   R cap 150: +2,608 | cap 120: +173 | cap 100: -185 -> edge only from huge-range days.
   Added to Bot+FC3: +25,499 but DD -1,268 -> -2,454, 2017 turns negative. REJECTED (not robust).
+
+## Daily-candle setups (12 Dec) — daily_setups.py, daily_baseline.py (2014-2026, 25k pts, cost 5, no theta)
+- NIFTY drift: buy every open & hold to close = -21/day (intraday negative); overnight positive. Any multi-day long looks good in 2020-26.
+- Beat baseline: "yesterday closed above day-before high -> buy open, SL yday low, hold 5d" +33.8/tr vs baseline +13.8 (both halves better).
+  But 5-day option hold -> theta (~30-40 pts equiv) eats it; not suitable for option buying.
+- Intraday ones: NR7 break SL mid 2R +9.6/tr, 11/13 yrs but 2023-26 +26 (flat). Inside day 1d: 2023-26 -142. PDH/PDL daily rejections, 20-day breakout: negative.
+- close<PDL sell next day 1d +16.9 ~ baseline sell +13.7 (just intraday drift; bot already PE-heavy).
+- REJECTED for the bot.
