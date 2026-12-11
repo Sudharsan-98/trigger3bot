@@ -169,3 +169,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - PE overnight in downtrends: negative (market drifts up overnight). 
 - Gap risk: worst nights -1,062, -756, -535 (no SL overnight). Theta is the key cost -> use monthly / far expiry deep ITM.
 - Candidate, not added (awaiting user).
+- REALISTIC re-test (overnight_monthly.py): decide/enter 15:12 using range up to 15:12, exit 9:21 next day, cost 5 + theta 8.
+  CE (top 25%): 2023-26 +2,703, 25/48 months +, every year + (23 +263, 24 +835, 25 +297, 26 +1,308); 2014-26 12/13 yrs +. ~+9.7/trade (half of the 15:30-entry version).
+  PE (bottom 25%): 2023-26 -3,572, 12/13 yrs negative. PE+5d down also negative. CE+5d up: 2023-26 +2,256.
