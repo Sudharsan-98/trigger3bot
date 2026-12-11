@@ -185,3 +185,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 ## Gap-up -> PDH tap -> dip 30-100 below PDH -> reclaim PDH -> CE (user idea, 12 Dec) — gap_pdh_reclaim.py, Angel 5m 2023-2026
 - Counts: 140 gap-ups >=100 from prev close; 105 opened above PDH; 52 touched PDH; dip>=30 below PDH on 40 -> closed back above PDH 18, below 22 (coin flip).
 - Trade (5m close back above PDH after 30-100 dip): 14-16 trades in 4 yrs, all variants negative (-200..-260). Mirror gap-down/PDL PE: negative. REJECTED (rare + no edge).
+
+## Intraday drift map + afternoon momentum (12 Dec) — time_drift.py, pm_momentum.py, bot_plus_pm.py
+- Drift: 9:15-10:00 down (-18.7 / -8.8; gap-up days -20 / -11.7). After 12-1PM rise >40, 1-2PM continues (+12.7 / +16.3). Falls also continue in PM.
+- PM momentum: at 13:00 if last 60 min move >80 -> same side, SL half of move, hold 15:12: 242tr avg +11.6, 15-22 +1,529, 23-26 +1,269, CE & PE both +, 8/12 yrs. Cost 8: still +; cost 10: 6/11 yrs.
+- Combined (2016-26): Bot+FC3 +16,920/DD -1,268 (11/11 yrs) -> +PM +19,046/DD -1,598 (9/11 yrs). Risk-adjusted worse -> not added. Keep as candidate.
