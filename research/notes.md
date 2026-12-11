@@ -160,3 +160,12 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Bot trades WITH daily trend (5d close up/down) avg +26.1 vs AGAINST +10.8 (both +). FC mixed (ema20slope: with +18.3 vs against +5.0; 5d no diff).
 - Lot sizing: Bot+FC3 +16,920/DD -1,268 (ratio 13.3) | bot x2 with-trend +24,753/-1,973 (12.5) | bot x0.5 against +14,896/-998 (14.9). No real risk-adjusted gain -> not applied.
 - Daily swing zones (pivot H/L 40d) + 5m rejection: all variants negative (0-4/11 yrs). REJECTED.
+
+## Overnight CE carry (12 Dec; user: Nov rally came via gap-ups) — overnight.py (25k pts, cost 5, theta per night assumed)
+- Nov 2026: overnight gaps +1,290, intraday +1,807.
+- Buy CE at ~15:12, sell next day ~9:20:
+  close in top 25% of day range: 958tr avg +20.6 (theta 3) / +15.6 (theta 8, 11/13 yrs, 23-26 +1,540) / +11.6 (theta 12) / +8.6 (theta 15, 23-26 -665).
+  5d up: theta 8 +12.3 but 23-26 only +342; theta 12 negative recently. top25%+5d up: theta 8 +19.2, 10/13 yrs.
+- PE overnight in downtrends: negative (market drifts up overnight). 
+- Gap risk: worst nights -1,062, -756, -535 (no SL overnight). Theta is the key cost -> use monthly / far expiry deep ITM.
+- Candidate, not added (awaiting user).
