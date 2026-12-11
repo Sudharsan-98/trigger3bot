@@ -155,3 +155,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Intraday ones: NR7 break SL mid 2R +9.6/tr, 11/13 yrs but 2023-26 +26 (flat). Inside day 1d: 2023-26 -142. PDH/PDL daily rejections, 20-day breakout: negative.
 - close<PDL sell next day 1d +16.9 ~ baseline sell +13.7 (just intraday drift; bot already PE-heavy).
 - REJECTED for the bot.
+
+## Daily trend + daily zones for intraday entries (12 Dec) — daily_trend_filter.py
+- Bot trades WITH daily trend (5d close up/down) avg +26.1 vs AGAINST +10.8 (both +). FC mixed (ema20slope: with +18.3 vs against +5.0; 5d no diff).
+- Lot sizing: Bot+FC3 +16,920/DD -1,268 (ratio 13.3) | bot x2 with-trend +24,753/-1,973 (12.5) | bot x0.5 against +14,896/-998 (14.9). No real risk-adjusted gain -> not applied.
+- Daily swing zones (pivot H/L 40d) + 5m rejection: all variants negative (0-4/11 yrs). REJECTED.
