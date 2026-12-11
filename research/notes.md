@@ -181,3 +181,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 ## Double bottom / double top + neckline break (12 Dec, from user's 11-Dec chart idea) — double_bottom.py, Angel 5m 2023-01..2026-12-11
 - CE double bottom (2 swing lows within 10 pts, 20min-2h apart, neckline >=25 pts, 5m close above neckline, SL brk candle low-5, 3R): 477tr win 28% -2,320, every year negative, 16/48 months +.
 - All variants (SL below bottoms, 2R, higher-low only, tol 15) negative. PE double top ~ -1,700 (best variant +27). REJECTED.
+
+## Gap-up -> PDH tap -> dip 30-100 below PDH -> reclaim PDH -> CE (user idea, 12 Dec) — gap_pdh_reclaim.py, Angel 5m 2023-2026
+- Counts: 140 gap-ups >=100 from prev close; 105 opened above PDH; 52 touched PDH; dip>=30 below PDH on 40 -> closed back above PDH 18, below 22 (coin flip).
+- Trade (5m close back above PDH after 30-100 dip): 14-16 trades in 4 yrs, all variants negative (-200..-260). Mirror gap-down/PDL PE: negative. REJECTED (rare + no edge).
