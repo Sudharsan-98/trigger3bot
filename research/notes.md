@@ -177,3 +177,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - R1 midday tight range (10:30-12:00 <0.25/0.35/0.5%) break 12:00-13:30: avg +1.5..+2/tr, 2015-20 negative, 2021-26 positive, 5-8/13 yrs. Thin + regime-dependent. REJECTED.
 - R2 gap day: new day-extreme after 12:00 beyond PDL/PDH: negative. REJECTED.
 - Gap-reclaim rule would have SL'd on 11-Dec (10:00 entry, SL at 10:15). Retest rules can't catch it (no pullback after 12:15).
+
+## Double bottom / double top + neckline break (12 Dec, from user's 11-Dec chart idea) — double_bottom.py, Angel 5m 2023-01..2026-12-11
+- CE double bottom (2 swing lows within 10 pts, 20min-2h apart, neckline >=25 pts, 5m close above neckline, SL brk candle low-5, 3R): 477tr win 28% -2,320, every year negative, 16/48 months +.
+- All variants (SL below bottoms, 2R, higher-low only, tol 15) negative. PE double top ~ -1,700 (best variant +27). REJECTED.
