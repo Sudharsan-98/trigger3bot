@@ -543,6 +543,13 @@ def live(obj):
                 fc_step()
             except Exception as e:
                 log("first candle ERROR " + repr(e)[:300])
+            # fetch 3-min candles only when a new one has closed (saves Angel API calls)
+            if last_bar is not None:
+                secs = t_now.hour * 3600 + t_now.minute * 60 + t_now.second
+                due = (last_bar + 6) * 60 + 8
+                if secs < due:
+                    time.sleep(max(5, min(due - secs, 60 if not fc["done"] else 190)))
+                    continue
             bars = today_bars(obj)
             if not bars:
                 if mins(t_now) >= 600:
@@ -552,7 +559,7 @@ def live(obj):
                     return
                 time.sleep(30); continue
             if bars[-1]["m"] == last_bar:
-                time.sleep(10); continue
+                time.sleep(20); continue
             last_bar = bars[-1]["m"]
             days = dict(hist); days[today] = bars
             DL = sorted(days)
