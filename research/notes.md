@@ -137,3 +137,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - PDH/PDL break+retest: 725tr avg +2.7, 10/13 yrs. 1hr range break+retest: ~0 (rejected). NR7 / inside day: small, ~0 recently.
 - Combined 2016-26: Bot+FC3 +16,920 DD -1,268 | +OR15 x1 +20,032 DD -1,359 | +OR15 x2 +23,144 DD -1,488 | +OR15 x3 +26,256 DD -1,684 (all 11/11 yrs).
   OR15 alone x1: +3,112, DD -452, worst month -172, 10/11 yrs. Recommend x2.
+- OR15 robustness (or15_robust.py): param changes all stay + (buf/zone/wait/rr/last). BUT cost-sensitive:
+  cost 5: +3.3/tr | cost 8: +0.3 | cost5+SLslip3: +1.6 | cost8+slip3: -1.4. Angel native 5m 2023-26 +2.2/tr (3/4 yrs) vs +3.0 resampled.
+  FIRST CANDLE same issue: cost5 +4.2 | cost8 +1.2 | cost5+slip3 +2.5 | cost8+slip3 -0.5.
+  => small-SL (~15 pt) strategies live or die on real charges+slippage. Decision: measure real costs on live FC trades before adding OR15.
