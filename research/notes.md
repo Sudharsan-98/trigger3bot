@@ -141,3 +141,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   cost 5: +3.3/tr | cost 8: +0.3 | cost5+SLslip3: +1.6 | cost8+slip3: -1.4. Angel native 5m 2023-26 +2.2/tr (3/4 yrs) vs +3.0 resampled.
   FIRST CANDLE same issue: cost5 +4.2 | cost8 +1.2 | cost5+slip3 +2.5 | cost8+slip3 -0.5.
   => small-SL (~15 pt) strategies live or die on real charges+slippage. Decision: measure real costs on live FC trades before adding OR15.
+
+## A+ day breakout (12 Dec; user: 11-Dec 200+ pt rally missed) — aplus_breakout.py
+- A+ days (open<PDL or big first 15m) -> 1hr range (9:15-10:15) break 10:15-13:00 either side, SL=1hr mid, TG 3R: 380tr avg +22.6, avg R 110.
+- But: 2016-26 total +8,579 of which 2020 = +6,545 (COVID). Ex-2020 +2,034 / 10 yrs, 7/11 yrs +, DD -1,558.
+  R cap 150: +2,608 | cap 120: +173 | cap 100: -185 -> edge only from huge-range days.
+  Added to Bot+FC3: +25,499 but DD -1,268 -> -2,454, 2017 turns negative. REJECTED (not robust).
