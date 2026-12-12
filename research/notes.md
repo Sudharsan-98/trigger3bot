@@ -203,3 +203,10 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 ## PDH bot engine (unchanged) on other indices, 2023-10..2026-12 (bot_other_index.py, Angel 3m, Rs with engine lots, delta .7)
 - NIFTY 243tr Rs+3,18,306 (30/38 months +). BANKNIFTY 180tr Rs+15,759 (17/38 months +, 2026 Rs-52,710): trades on NIFTY-days +36k, own-days -20k -> REJECTED.
 - SENSEX 197tr Rs+1,58,341 but 154 trades = same day+dir as NIFTY (+1.60L), own 43 = -1.7k -> duplicate of NIFTY, adds nothing. REJECTED.
+
+## !!! First candle on 1-MIN data (what live sees) — fc_1m_check.py, fc_confirm5.py (12 Dec)
+- 5-min backtest had a bias: a 5m bar touching BOTH retest zone and SL was counted "no trade" (SL checked first). Live you get filled then stopped.
+- NIFTY 1-min 2023-26: 213tr win 33% -95 (vs 5m +1,008). 60 extra 1m-only trades = -1,158.
+- BANKNIFTY 1-min: 199tr -455 (vs 5m +1,028). 83 extra trades = -1,588.
+- Live-safe "5m-confirmed then enter next open": NIFTY & BN strongly negative.
+- => First-candle retest has NO real edge. The 12-yr FC results (3m->5m) carry the same bias. Recommend turning FC off.
