@@ -190,3 +190,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Drift: 9:15-10:00 down (-18.7 / -8.8; gap-up days -20 / -11.7). After 12-1PM rise >40, 1-2PM continues (+12.7 / +16.3). Falls also continue in PM.
 - PM momentum: at 13:00 if last 60 min move >80 -> same side, SL half of move, hold 15:12: 242tr avg +11.6, 15-22 +1,529, 23-26 +1,269, CE & PE both +, 8/12 yrs. Cost 8: still +; cost 10: 6/11 yrs.
 - Combined (2016-26): Bot+FC3 +16,920/DD -1,268 (11/11 yrs) -> +PM +19,046/DD -1,598 (9/11 yrs). Risk-adjusted worse -> not added. Keep as candidate.
+
+## First-candle retest on other indices (12 Dec) — fc_other_index.py (fc_engine unchanged, Angel 5m 2023-01..2026-12-11, NIFTY-equiv pts)
+- NIFTY 153tr +6.6/tr +1,008 (4/4 yrs). BANKNIFTY 116tr win 49% +8.9/tr +1,028, 4/4 yrs, 32/47 months +, worst month -59. SENSEX 150tr +3.5, 2024 -126 (mostly same days as NIFTY).
+- BankNIFTY: 75 trades on days NIFTY had none (+726). Cost 8: +5.9/tr (4/4 yrs), cost 10: +3.9 (4/4 yrs) -> more cost-robust than NIFTY FC.
+- BN avg risk 30 BN pts; 1 lot (30) risk ~Rs586; 1 lot 2023-26 +Rs41,006. 3 lots ~ same risk as NIFTY FC 3 lots.
+- Only 2022-09+ data (downloader start). CANDIDATE to add.
