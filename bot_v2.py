@@ -242,43 +242,65 @@ def live(obj):
     if END >= 920:
         tg("Bot v2 OFF")
 
-# ---------------- demo: last N days as live messages ----------------
-def demo(obj, n_days=3):
-    """TEST: rebuild the last n trading days with the live code and send the same messages (real trade illa)"""
-    h1 = history_1m(obj, 45); DL = sorted(h1)
-    hist3 = P.setup_days(obj)
-    tg(f"🧪 TEST - bot v2, kadaisi {n_days} naal, live messages maadhiri")
-    for D in DL[-n_days:]:
-        day = dt.date.fromisoformat(D)
-        prev = {d: (max(x[2] for x in h1[d]), min(x[3] for x in h1[d]), h1[d][-1][4]) for d in DL if d < D}
-        e = None
-        for d in DL:
-            if d < D:
-                e = V.ema_update(e, [z[4] for z in V.agg(h1[d], 15)])[-1]
-        exp = P.nearest_expiry(day)
-        ctx = V.make_ctx(prev, D, e, exp is not None and exp == day)
-        if not ctx:
-            continue
-        closes = [c for d, c in daily_closes(obj) if d < D]
-        reg = V.regime(closes[-60:]) if len(closes) >= 22 else "range"
-        trades, _, _ = E.run_month(hist3, sorted(hist3), D[:7])
-        pdh = [x for x in trades if x["D"] == D]
-        items = book(pdh, h1[D], 930, ctx, reg)
-        tg(f"📅 {day:%d %b}")
-        for it in items:
-            if it["skip"]:
-                if not it.get("silent"):
-                    tg(f"{hhmm(it['t_in'])}\n" + skip_msg(it))
-                continue
-            bo, k, typ, d = option_for(it, day)
-            o = dict(k=k, d=d)
-            if bo:
-                o.update(r=bo[1], exp=bo[0], px=P.opt_price_on(obj, bo[1], D, it["t_in"] + 1))
-            tg(f"{hhmm(it['t_in'])}\n" + entry_msg(it, o, False)); time.sleep(2)
-            if it.get("state") == "closed":
-                cur = P.opt_price_on(obj, o["r"], D, it["t_out"]) if o.get("r") else None
-                tg(f"{hhmm(it['t_out'])}\n" + exit_msg(it, o, cur)); time.sleep(2)
-    tg("🧪 TEST mudinjathu")
+# ---------------- demo: this month's days replayed through live() with a fake clock ----------------
+def demo(obj):
+    """TEST: every trading day of this month is run through the real live() loop on Angel's 1-min history,
+    with option prices from that day. Same messages as live, each prefixed with date + time (real trade illa)."""
+    import types
+    h1_all = history_1m(obj, 45)
+    hist3_all = P.setup_days(obj)
+    closes_all = daily_closes(obj)
+    month = now().strftime("%Y-%m")
+    days = [d for d in sorted(h1_all) if d.startswith(month)]
+    real_tg, real_now, real_sleep = P.tg, P.now, time.sleep
+    clk = {}
+    def fnow(): return clk["t"]
+    def fsleep(sec): clk["t"] += dt.timedelta(seconds=sec)
+    def ftg(msg):
+        if msg.startswith("✅ Bot v2 ON") or msg.startswith("Bot v2 OFF"):
+            return
+        real_tg(f"📅 {clk['t']:%d %b %H:%M}\n" + msg); real_sleep(1.2)
+    def fbars(obj_, token=None):
+        D = clk["t"].date().isoformat(); cut = mins(clk["t"])
+        return [dict(m=x[0], o=x[1], h=x[2], l=x[3], c=x[4]) for x in h1_all[D] if x[0] + 1 <= cut]
+    def fltp(obj_, r):
+        return P.opt_price_on(obj_, r, clk["t"].date().isoformat(), mins(clk["t"]))
+    def fat(obj_, r, m):
+        return P.opt_price_on(obj_, r, clk["t"].date().isoformat(), m)
+    tdays = set(h1_all)
+    def fexp(ref=None, name="NIFTY"):          # weekly expiry by rule (scrip master has no expired contracts)
+        d = ref or clk["t"].date()
+        while d.weekday() != 1:
+            d += dt.timedelta(days=1)
+        x = d
+        while x.isoformat() not in tdays and x > d - dt.timedelta(days=4) and x > (ref or d):
+            x -= dt.timedelta(days=1)
+        return x
+    patches = dict(now=fnow, tg=ftg, today_bars_1m=fbars, opt_ltp=fltp, opt_price_at=fat, mark_run=lambda: None,
+                   nearest_expiry=fexp, setup_days=lambda obj_: {d: b for d, b in hist3_all.items() if d < clk["t"].date().isoformat()})
+    saved = {k: getattr(P, k) for k in patches}
+    g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes")}
+    real_tg(f"🧪 TEST - bot v2, {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
+    try:
+        for k, v in patches.items():
+            setattr(P, k, v)
+        g["now"], g["tg"] = fnow, ftg
+        g["history_1m"] = lambda obj_, cal_days=45: {d: b for d, b in h1_all.items() if d < clk["t"].date().isoformat()}
+        g["daily_closes"] = lambda obj_, cal_days=120: [x for x in closes_all if x[0] < clk["t"].date().isoformat()]
+        time.sleep = fsleep
+        P.END_MIN, P.RESP_START = 920, 0
+        for D in days:
+            clk["t"] = dt.datetime.fromisoformat(D + "T09:05:00").replace(tzinfo=P.IST)
+            try:
+                live(obj)
+            except Exception as e:
+                real_tg(f"🧪 {D} error: {repr(e)[:150]}")
+    finally:
+        time.sleep = real_sleep
+        for k, v in saved.items():
+            setattr(P, k, v)
+        g.update(saved_g)
+    real_tg("🧪 TEST mudinjathu")
 
 def main():
     obj = P.angel_login()
