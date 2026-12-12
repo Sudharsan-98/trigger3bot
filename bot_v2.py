@@ -279,12 +279,13 @@ def demo(obj):
     patches = dict(now=fnow, tg=ftg, today_bars_1m=fbars, opt_ltp=fltp, opt_price_at=fat, mark_run=lambda: None,
                    nearest_expiry=fexp, setup_days=lambda obj_: {d: b for d, b in hist3_all.items() if d < clk["t"].date().isoformat()})
     saved = {k: getattr(P, k) for k in patches}
-    g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes")}
+    g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes", "save")}
     real_tg(f"🧪 TEST - bot v2, {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
     try:
         for k, v in patches.items():
             setattr(P, k, v)
         g["now"], g["tg"] = fnow, ftg
+        g["save"] = lambda *a, **k: None          # demo trades never go into the real trade log
         g["history_1m"] = lambda obj_, cal_days=45: {d: b for d, b in h1_all.items() if d < clk["t"].date().isoformat()}
         g["daily_closes"] = lambda obj_, cal_days=120: [x for x in closes_all if x[0] < clk["t"].date().isoformat()]
         time.sleep = fsleep
