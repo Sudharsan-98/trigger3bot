@@ -6,6 +6,10 @@ on:
         type: choice
         options: ['THREE_MINUTE', 'FIVE_MINUTE', 'ONE_MINUTE']
         default: 'THREE_MINUTE'
+      symbol:
+        type: choice
+        options: ['NIFTY', 'BANKNIFTY', 'SENSEX']
+        default: 'NIFTY'
 permissions:
   contents: write
 jobs:
@@ -25,11 +29,12 @@ jobs:
           PIN: ${{ secrets.PIN }}
           TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
           INTERVAL: ${{ github.event.inputs.interval }}
+          SYMBOL: ${{ github.event.inputs.symbol }}
       - name: Save data
         run: |
           git config user.name "pdh-bot"
           git config user.email "pdh-bot@users.noreply.github.com"
-          git add data/nifty*.csv.gz
-          git commit -m "nifty 3m data" || exit 0
+          git add data/*.csv.gz
+          git commit -m "index data ${{ github.event.inputs.symbol }} ${{ github.event.inputs.interval }}" || exit 0
           git pull --rebase origin main
           git push origin HEAD:main

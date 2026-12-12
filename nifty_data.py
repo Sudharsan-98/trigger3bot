@@ -6,7 +6,10 @@ from SmartApi import SmartConnect
 e = lambda k: os.environ.get(k, "").strip()
 log = lambda m: print(m, flush=True)
 IVL = e("INTERVAL") or "THREE_MINUTE"
-OUT = "data/nifty3m.csv.gz" if IVL == "THREE_MINUTE" else "data/nifty5m.csv.gz" if IVL == "FIVE_MINUTE" else f"data/nifty_{IVL.lower()}.csv.gz"
+SYM = e("SYMBOL") or "NIFTY"
+EXCH, TOKEN = {"NIFTY": ("NSE", "99926000"), "BANKNIFTY": ("NSE", "99926009"), "SENSEX": ("BSE", "99919000")}[SYM]
+base = SYM.lower()
+OUT = f"data/{base}3m.csv.gz" if IVL == "THREE_MINUTE" else f"data/{base}5m.csv.gz" if IVL == "FIVE_MINUTE" else f"data/{base}_{IVL.lower()}.csv.gz"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 obj = SmartConnect(api_key=e("API_KEY"))
@@ -14,7 +17,7 @@ s = obj.generateSession(e("CLIENT_ID"), e("PIN"), pyotp.TOTP(e("TOTP_SECRET")).n
 assert s and s.get("status"), s
 
 def candles(start, end):
-    p = {"exchange": "NSE", "symboltoken": "99926000", "interval": IVL,
+    p = {"exchange": EXCH, "symboltoken": TOKEN, "interval": IVL,
          "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
     last = None
     for k in range(6):
