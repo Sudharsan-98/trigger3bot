@@ -196,3 +196,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - BankNIFTY: 75 trades on days NIFTY had none (+726). Cost 8: +5.9/tr (4/4 yrs), cost 10: +3.9 (4/4 yrs) -> more cost-robust than NIFTY FC.
 - BN avg risk 30 BN pts; 1 lot (30) risk ~Rs586; 1 lot 2023-26 +Rs41,006. 3 lots ~ same risk as NIFTY FC 3 lots.
 - Only 2022-09+ data (downloader start). CANDIDATE to add.
+- NIFTY vs BN first candle (fc_nifty_vs_bn.py, 3 lots each, delta .65): 153 vs 116 trade days, only 41 common (40 same dir, entry <=10 min apart);
+  common days: both won 9, both lost 16, split 15 (N Rs+8,647, BN Rs+34,830). Only-N days Rs+107,618, only-BN days Rs+88,189.
+  2023-26: NIFTY Rs+1,16,265, BN Rs+1,23,019, total Rs+2,39,285; combined +months 37/48; every year +.
