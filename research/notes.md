@@ -252,3 +252,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - 4-combo (four_combo.py, 2023-10.., 1 lot each, PDH A+ 2 lots): PDH 3.18L | Midday 1.63L | Piv 0.60L | FC15 1.12L.
   All 4: Rs+6.54L DD-28k months+ 31/39 worst month -13.4k. Max 2 trades open at once: 6.46L (same DD). Max 1 open: 4.84L. Without Piv: 5.94L DD-30k.
   Days: 1 trade 329, 2 trades 133, 3 trades 25, 4 trades 4. Max lots open together: 1->344 days, 2->128, 3->17, 4->1.
+- close_loc (other session CSV): yesterday close in top/bottom 15% of its range -> 15m close beyond first-30min H/L (till 11:00) same side; SL max(range other side, close -/+0.5ATR); target 1.5R.
+  File trades replicate on 1m (0 entry mismatch). Rebuild: 135tr PF1.45, 22(Sep-Dec):-231 23:+421 24:+507 25:+715 26:+803 (cost5). fc15 neighbours weak (2022-23 -) -> moderate.
+  Rs (2022-09..): +0.94L DD-26k. NEW4+CloseLoc: 7.86L (vs 6.92L), DD same -53k, months+ 39/52.
