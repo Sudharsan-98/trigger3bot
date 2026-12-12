@@ -249,3 +249,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Their trade CSV re-simulated on our 1m: entries match, exits match (their cost 2). Cost 5: Midday 22(Sep-Dec):-95 23:+437 24:+1260 25:+594 26:+1760; PivRetest all yrs +.
 - Independent rebuild from PDF rules (no look-ahead, 2022-09..): 486tr (435 same days, 372 same setup+time as file). cost5 PF1.57 all yrs + (22:+479 23:+179 24:+1476 25:+1048 26:+2425).
   Midday alone PF1.69 all yrs +; PivRetest PF1.40, 2023 -301 (weaker in my build).
+- 4-combo (four_combo.py, 2023-10.., 1 lot each, PDH A+ 2 lots): PDH 3.18L | Midday 1.63L | Piv 0.60L | FC15 1.12L.
+  All 4: Rs+6.54L DD-28k months+ 31/39 worst month -13.4k. Max 2 trades open at once: 6.46L (same DD). Max 1 open: 4.84L. Without Piv: 5.94L DD-30k.
+  Days: 1 trade 329, 2 trades 133, 3 trades 25, 4 trades 4. Max lots open together: 1->344 days, 2->128, 3->17, 4->1.

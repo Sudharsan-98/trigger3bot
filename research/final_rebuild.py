@@ -69,7 +69,7 @@ for i in range(15,len(DL)):
     if not cand: continue
     st,t0,s,ent,sl,tg,tex=min(cand,key=lambda c:c[1])
     r,why,mx=path(M1[D],t0,s,ent,sl,tg,tex)
-    T.append(dict(D=D,st=st,t0=t0,s=s,ent=ent,v=r*25000/ent,why=why))
+    T.append(dict(D=D,st=st,t0=t0,s=s,ent=ent,v=r*25000/ent,why=why,tx=mx))
 # compare with file
 R={(r['date']):r for r in csv.DictReader(open('/mnt/user-data/uploads/6f1bacf4-FINAL_strategy_trades.csv'))}
 mine={t['D']:t for t in T}
