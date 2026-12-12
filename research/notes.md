@@ -216,3 +216,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 ## 1-min re-validation (12 Dec, after FC bias found)
 - PDH bot exits replayed on 1-min (pdh_1m_check.py): 2023-10..2026-12 engine +7,293 vs 1-min +7,353 -> OK, live-safe.
 - PM momentum on 1-min 2023-26 (pm_1m_check.py, market entry at 13:00): >80 maxR90 84tr avg +18.1 (+1,523, 3/4 yrs, 2023 -269); >40 maxR90 287tr +2,384.
+
+## 2026 deep study (12 Dec) — y2026_day_study.py, y2026_fc_paths.py, fc_sl_grid.py, y2026_entry_types.py (1-min path, 5m decisions)
+- Day behaviour 2026: avg range 154 (Aug) .. 384 (Mar); trend days 33-67%; day high made in 1st hour 17-67% depending on month; both sides of first 5m candle broken 32-68% of days; inside-PD days only 5-17%.
+- FC paths: +3R before SL 43% (2026) vs 31% (2023-25). Many SL'd trades later go +3R, but wider SL (10-40 pts) x targets (1-3R): all negative 2023-25 -> not a fix.
+- Generic 5m-close entries (first-5m break, 15m/1hr range break, PDH/PDL break, PDH/PDL wick rejection, 1hr H/L rejection) with SL=candle extreme, 1-3R: ALL negative after cost in 2023-25 AND 2026 (-1..-12/tr). No simple-level edge; PDH bot's filters are what create its edge.
