@@ -274,3 +274,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - BASE 1048tr win54% PF1.99 Rs10.23L DD-33k lossM 12/52 (22:+33k 23:+83k 24:+3.20L 25:+2.35L 26:+3.51L). Train PF1.80 / Test PF2.19.
 - Stress: cost10 7.86L | cost15 5.49L (2023 -34k) | entry +1min 8.71L | +2min 8.82L | +1min & cost10 6.34L (all yrs +). Max-2 rule skips 36 tr (-Rs46k profit, same DD).
 - Max losing streak 8, worst day -14.7k, worst month -14.7k, ~5 trades/week.
+
+## BOT v2 BUILT (not live): v2_engine.py (6 setups + PDH filter + max-2) + bot_v2.py (live loop, Telegram) + .github/workflows/bot-v2.yml (manual only)
+- v2_engine over 2022-09..2026-12 = research final_system: 1042/1042 same trades, 0 point diffs (6 extra research trades = Sep-2022 warm-up days).
+- Fake-clock end-to-end test (research/bot_v2_sim.py) on real days: messages and trades match backtest. Trailing SL msg only every 25 pts.

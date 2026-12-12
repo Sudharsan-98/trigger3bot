@@ -1,0 +1,49 @@
+name: bot-v2
+# NOT scheduled yet: runs only when started by hand (Actions -> bot-v2 -> Run workflow).
+# To go live: add the two schedules from pdh.yml here and point the cron-job.org jobs to this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Mode (no = full day, p1 = till 12:40, p2 = from 12:35, demo = last 3 days as live messages)'
+        type: choice
+        options: ['no', 'p1', 'p2', 'demo']
+        default: 'demo'
+concurrency:
+  group: v2-${{ github.event.inputs.test == 'p2' && 'p2' || github.event.inputs.test == 'demo' && github.run_id || 'p1' }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install smartapi-python pyotp pandas requests logzero websocket-client
+      - name: Run bot v2
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          PIN: ${{ secrets.PIN }}
+          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST: ${{ github.event.inputs.test }}
+        run: python bot_v2.py
+      - name: Save trade log to GitHub
+        if: always()
+        run: |
+          if ls data/v2_* >/dev/null 2>&1; then
+            git config user.name "bot-v2"
+            git config user.email "bot-v2@users.noreply.github.com"
+            git add data/v2_*
+            git commit -m "bot v2 $(date +%F)" || exit 0
+            for i in 1 2 3; do
+              git pull --rebase -X theirs origin main && git push origin HEAD:main && exit 0
+              git rebase --abort 2>/dev/null; sleep 5
+            done
+          fi

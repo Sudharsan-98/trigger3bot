@@ -1,0 +1,292 @@
+# NIFTY bot v2 (Setup Rules v6) -> Telegram. Does NOT place orders.
+# 7 setups: PDH bot (pdh_engine.py) + 6 setups in v2_engine.py. Max 2 trades open at a time.
+# Every cycle the whole day is rebuilt from Angel candles (restart safe), then only new events are sent.
+import os, time, datetime as dt
+import pdh_bot as P
+import pdh_engine as E
+import v2_engine as V
+
+HEAD = {"pdh": "📘 PDH BOT", "fc": "🟥 FIRST 15m PE", "cl": "🟨 CLOSE LOCATION", "piv": "🟪 PIVOT RETEST PE",
+        "mid": "🟦 MIDDAY BREAKOUT", "vwap": "🟩 VWAP RECLAIM CE", "exp": "🟧 EXPIRY MOMENTUM"}
+WHY = {"TARGET": "Target hit 🎯", "SL": "SL hit ❌", "TRAIL": "Trailing SL hit 🔒", "TIME": "2 மணி நேரம் முடிஞ்சது",
+       "EOD": "Day end", "1h": "1 மணி நேரம் move இல்லை", "BE": "SL at entry (no loss)", "LOCK": "Locked profit 🔒"}
+PDH_WHY = {"TARGET": "TARGET", "SL": "SL", "BE": "SL", "LOCK": "TRAIL", "TIME": "1h", "EOD": "EOD"}
+TRAIL_STEP = 25            # send a trailing-SL message only when the SL moved >= 25 NIFTY points
+LOG = os.path.join("data", "v2_trades.csv")
+log, tg, now, mins, hhmm = P.log, P.tg, P.now, P.mins, P.hhmm
+
+# ---------------- data ----------------
+def history_1m(obj, cal_days=45):
+    """completed earlier sessions as {date: [(m,o,h,l,c)]} (full days only)"""
+    end = now().replace(hour=15, minute=30, second=0, microsecond=0) - dt.timedelta(days=1)
+    cur = end - dt.timedelta(days=cal_days); out = {}
+    while cur < end:
+        nxt = min(cur + dt.timedelta(days=20), end)
+        rows = P.get_candles(obj, "NSE", P.NIFTY_TOKEN, "ONE_MINUTE", cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30), tries=15)
+        for ts, o, h, l, c, *_ in rows:
+            ts = dt.datetime.fromisoformat(ts).astimezone(P.IST); m = mins(ts)
+            if 555 <= m <= 929:
+                out.setdefault(ts.date().isoformat(), {})[m] = (m, float(o), float(h), float(l), float(c))
+        cur = nxt + dt.timedelta(days=1); time.sleep(1.5)
+    return {d: [v[m] for m in sorted(v)] for d, v in out.items() if len(v) >= 300}
+
+def daily_closes(obj, cal_days=120):
+    end = now() - dt.timedelta(days=1)
+    rows = P.get_candles(obj, "NSE", P.NIFTY_TOKEN, "ONE_DAY", (end - dt.timedelta(days=cal_days)).replace(hour=9, minute=15), end.replace(hour=15, minute=30), tries=10)
+    return [(dt.datetime.fromisoformat(r[0]).astimezone(P.IST).date().isoformat(), float(r[4])) for r in rows]
+
+def today_1m(obj):
+    return [(x["m"], x["o"], x["h"], x["l"], x["c"]) for x in P.today_bars_1m(obj)]
+
+def build_ctx(obj, today):
+    h1 = history_1m(obj)
+    h1.pop(today, None)
+    dly = {d: (max(x[2] for x in b), min(x[3] for x in b), b[-1][4]) for d, b in h1.items()}
+    e = None
+    for d in sorted(h1):
+        e = V.ema_update(e, [z[4] for z in V.agg(h1[d], 15)])[-1]
+    exp = P.nearest_expiry(dt.date.fromisoformat(today))
+    ctx = V.make_ctx(dly, today, e, exp is not None and exp.isoformat() == today)
+    closes = [c for d, c in daily_closes(obj) if d < today]
+    reg = V.regime(closes[-60:]) if len(closes) >= 22 else "range"
+    log(f"v2 ctx: ATR {ctx['atr']:.0f} prev {ctx['prev']} expiry {ctx['expiry']} trend {reg}")
+    return ctx, reg
+
+# ---------------- the day's book ----------------
+def book(pdh_trades, b, upto, ctx, reg):
+    """all of today's trades in time order with skips + max-2 rule applied"""
+    items = []
+    for t in pdh_trades:
+        it = dict(id=f"pdh{t['em']}", key="pdh", side=t["side"], t_in=t["em"], lots=t.get("lots", 1) or 1, t_raw=t,
+                  entry=t["e"], sl=t["sl"], R=t["R"], tg=t["t2"], skip=V.pdh_skip(b, t),
+                  state="open" if t["open"] else "closed")
+        if not t["open"]:
+            it.update(t_out=t["xm"], why=PDH_WHY.get(t["why"], t["why"]), pts=t["pts"] / 2)
+        items.append(it)
+    sigs, raw = V.signals(b, upto, ctx, reg, [t["em"] for t in pdh_trades])
+    last_px = b[-1][4] if b else None
+    for s in sigs:
+        r = V.simulate(b, s, last_px)
+        if not r or r["state"] == "invalid":
+            continue
+        it = dict(id=s["key"], key=s["key"], side=s["side"], t_in=s["t"], lots=1, skip=s["skip"], silent=s.get("silent"),
+                  exit_kind=s["exit"]["k"], **r)
+        if r["state"] == "closed":
+            it["pts"] = (r["exit"] - r["entry"]) * s["side"]
+        items.append(it)
+    items.sort(key=lambda x: x["t_in"]); taken = []
+    for it in items:
+        if it["skip"]:
+            continue
+        if not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
+            it["skip"] = f"ஏற்கனவே {V.MAX_OPEN} trade open"
+            continue
+        taken.append(it)
+    return items
+
+# ---------------- options + messages ----------------
+def option_for(it, day):
+    ref = day + dt.timedelta(days=1) if it["key"] == "exp" else day        # expiry setup: next-week option
+    k, typ, depth, dte = P.strike_for(it["entry"], it["side"], ref)
+    bo = P.find_option(k, typ, ref)
+    return (bo, k, typ, P.delta_for(depth, dte))
+
+def entry_msg(it, o, late):
+    typ = "CE" if it["side"] > 0 else "PE"
+    name = f"NIFTY {o['exp']:%d%b} {o['k']} {typ}".upper() if o.get("exp") else f"NIFTY {o['k']} {typ}"
+    lines = [HEAD[it["key"]], ("⚠️ LATE - " if late else "") + f"✅ BUY {typ} NOW - {it['lots']} LOT", name]
+    px = o.get("px"); d = o.get("d", 0.7); risk = abs(it["entry"] - it["sl"])
+    trail = it["key"] in ("piv", "vwap")
+    tgt_n = it.get("tg")
+    if px:
+        t_txt = "Trailing" if trail else (f"₹{px + d * abs(tgt_n - it['entry']):.0f}" if tgt_n else ("2 மணி நேரம்" if it["key"] == "mid" else "Day end"))
+        lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * risk, 0):.0f}  |  Target: {t_txt}"]
+    lines.append(f"(NIFTY {it['entry']:.0f} | SL {it['sl']:.0f}" + (f" | Target {tgt_n:.0f})" if tgt_n else ")"))
+    return "\n".join(lines)
+
+def sl_msg(it, o, new_sl, cur):
+    d = o.get("d", 0.7)
+    lv = f"₹{o['px'] + d * (new_sl - it['entry']) * it['side']:.0f}" if o.get("px") else f"NIFTY {new_sl:.0f}"
+    return f"{HEAD[it['key']]}\n🔒 SL-ஐ {lv}-க்கு மாத்துங்க (trailing)" + (f"\nNow ₹{cur:.0f}" if cur else "") + f" | NIFTY SL {new_sl:.0f}"
+
+def exit_msg(it, o, cur):
+    l1 = f"{HEAD[it['key']]}\n⏹ EXIT NOW - {WHY.get(it['why'], it['why'])}"
+    if cur and o.get("px"):
+        pl = (cur - o["px"]) * P.LOT * it["lots"]
+        return l1 + f"\n₹{o['px']:.0f} → ₹{cur:.0f} = {'+' if pl >= 0 else '-'}₹{abs(pl):,.0f} ({it['lots']} lot)"
+    return l1 + f"\nNIFTY {it.get('pts', 0):+.0f} points"
+
+def skip_msg(it):
+    typ = "CE" if it["side"] > 0 else "PE"
+    return f"{HEAD[it['key']]}\n⏸ SKIP - {it['skip']}\n({typ} signal @ NIFTY {it['entry']:.0f})"
+
+def save(it, o, cur, day):
+    os.makedirs("data", exist_ok=True); new = not os.path.exists(LOG)
+    rs = round((cur - o["px"]) * P.LOT * it["lots"]) if (cur and o.get("px")) else ""
+    with open(LOG, "a", encoding="utf-8") as f:
+        if new:
+            f.write("date,setup,type,option,entry_time,nifty_entry,nifty_sl,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_total,lots\n")
+        f.write(f"{day},{V.NAMES[it['key']]},{'CE' if it['side'] > 0 else 'PE'},{o['r']['symbol'] if o.get('r') else ''},{hhmm(it['t_in'])},"
+                f"{it['entry']:.1f},{it['sl']:.1f},{hhmm(it.get('t_out', 0))},{it.get('why', '')},{it.get('pts', 0):+.1f},"
+                f"{o.get('px') or ''},{cur or ''},{rs},{it['lots']}\n")
+
+# ---------------- live ----------------
+def live(obj):
+    P.mark_run()
+    today = now().date().isoformat(); day = now().date()
+    hist = P.setup_days(obj); hist.pop(today, None)
+    month = today[:7]; P.load_scrips()
+    regime_pdh = E.regime_on(hist, sorted(hist), month)
+    ctx, reg = build_ctx(obj, today)
+    END = P.END_MIN; START = P.RESP_START
+    if mins(now()) >= END:
+        log("started after end time"); return
+    if mins(now()) < 500:
+        log("started before 8:20 - exit, the 9:05 run will handle today"); return
+    if START == 0:
+        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups")
+    sent = set(); opts = {}; trail_sent = {}; pdh_trades = []; last3 = None; done_sum = False
+    while True:
+        try:
+            t_now = now(); m_now = mins(t_now)
+            if m_now >= END:
+                break
+            if m_now < 556:
+                time.sleep(30); continue
+            b = today_1m(obj)
+            if not b:
+                if m_now >= 600:
+                    log("no candles - holiday?")
+                    if START == 0:
+                        tg("Market leave - bot OFF")
+                    return
+                time.sleep(30); continue
+            upto = b[-1][0] + 1
+            # PDH engine on 3-min candles (only when a new 3-min candle closed)
+            bars3 = [dict(m=g[0], o=g[1], h=g[2], l=g[3], c=g[4]) for g in V.agg(b, 3, upto)]
+            if bars3 and bars3[-1]["m"] != last3:
+                last3 = bars3[-1]["m"]
+                days = dict(hist); days[today] = bars3
+                trades, mpts, stopped = E.run_month(days, sorted(days), month, live=True, regime=regime_pdh)
+                pdh_trades = [x for x in trades if x["D"] == today]
+            items = book(pdh_trades, b, upto, ctx, reg)
+            for it in items:
+                iid = it["id"]
+                if it["skip"]:
+                    if ("s", iid) not in sent:
+                        sent.add(("s", iid))
+                        if not it.get("silent") and it["t_in"] >= START and it["state"] != "pending":
+                            tg(skip_msg(it))
+                    continue
+                o = opts.setdefault(iid, {})
+                if "k" not in o:
+                    bo, k, typ, d = option_for(it, day)
+                    o.update(k=k, d=d)
+                    if bo:
+                        o.update(r=bo[1], exp=bo[0])
+                        o["px"] = P.opt_ltp(obj, bo[1]) if it["t_in"] >= m_now - 4 else (P.opt_price_at(obj, bo[1], it["t_in"] + 1) or P.opt_ltp(obj, bo[1]))
+                if ("e", iid) not in sent:
+                    sent.add(("e", iid))
+                    if it["t_in"] >= START:
+                        tg(entry_msg(it, o, late=it["t_in"] < m_now - 5))
+                if it["key"] == "pdh":
+                    t = it["t_raw"]
+                    for tag, mm, fn in (("b", t["be_m"], P.be_msg), ("l", t["lock_m"], P.lock_msg)):
+                        if mm and (tag, iid) not in sent and (t["open"] or t["xm"] > mm):
+                            sent.add((tag, iid))
+                            if mm >= START:
+                                cur = P.opt_ltp(obj, o["r"]) if o.get("r") else None
+                                tg(fn(t, dict(px=o.get("px")), cur).replace("📘 PDH BOT", HEAD["pdh"]))
+                elif it.get("moves"):
+                    new_sl = it["moves"][-1][1]; last = trail_sent.get(iid, it["sl"])
+                    if abs(new_sl - last) >= TRAIL_STEP and it["state"] == "open":
+                        trail_sent[iid] = new_sl
+                        if it["moves"][-1][0] >= START:
+                            cur = P.opt_ltp(obj, o["r"]) if o.get("r") else None
+                            tg(sl_msg(it, o, new_sl, cur))
+                if it["state"] == "closed" and ("x", iid) not in sent:
+                    sent.add(("x", iid))
+                    if it["t_out"] >= START:
+                        cur = P.opt_ltp(obj, o["r"]) if o.get("r") else None
+                        o["out"] = cur
+                        tg(exit_msg(it, o, cur))
+                        try:
+                            save(it, o, cur, today)
+                        except Exception as e:
+                            log("save error " + repr(e)[:200])
+            if m_now >= 916 and not done_sum and END >= 920:
+                done_sum = True
+                taken = [x for x in items if not x["skip"] and x["state"] == "closed"]
+                lines = [f"📊 இன்று: {len(taken)} trades"]; tot = 0; n_rs = 0
+                for x in taken:
+                    o = opts.get(x["id"], {}); ic = HEAD[x["key"]].split(" ", 1)[0]
+                    if o.get("px") and o.get("out"):
+                        rs = (o["out"] - o["px"]) * P.LOT * x["lots"]; tot += rs; n_rs += 1
+                        lines.append(f"{ic} {V.NAMES[x['key']]} {'+' if rs >= 0 else '-'}₹{abs(rs):,.0f}")
+                    else:
+                        lines.append(f"{ic} {V.NAMES[x['key']]} NIFTY {x.get('pts', 0):+.0f} pts")
+                if n_rs:
+                    lines.append(f"மொத்தம்: {'+' if tot >= 0 else '-'}₹{abs(tot):,.0f}")
+                tg("\n".join(lines))
+            log(f"v2 {hhmm(upto)} | items " + ", ".join(f"{x['key']}:{x['state']}{'(skip)' if x['skip'] else ''}" for x in items))
+        except Exception as e:
+            msg = repr(e).lower(); log("ERROR " + repr(e)[:300])
+            if "access rate" in msg:
+                time.sleep(30)
+            elif any(w in msg for w in ("token", "session", "invalid", "unauthor")):
+                try:
+                    obj = P.angel_login()
+                except Exception as e2:
+                    log("relogin failed " + repr(e2)[:200])
+        t = now(); time.sleep(max(5, 60 - t.second + 3))        # once a minute, just after the 1-min candle closes
+    if END >= 920:
+        tg("Bot v2 OFF")
+
+# ---------------- demo: last N days as live messages ----------------
+def demo(obj, n_days=3):
+    """TEST: rebuild the last n trading days with the live code and send the same messages (real trade illa)"""
+    h1 = history_1m(obj, 45); DL = sorted(h1)
+    hist3 = P.setup_days(obj)
+    tg(f"🧪 TEST - bot v2, kadaisi {n_days} naal, live messages maadhiri")
+    for D in DL[-n_days:]:
+        day = dt.date.fromisoformat(D)
+        prev = {d: (max(x[2] for x in h1[d]), min(x[3] for x in h1[d]), h1[d][-1][4]) for d in DL if d < D}
+        e = None
+        for d in DL:
+            if d < D:
+                e = V.ema_update(e, [z[4] for z in V.agg(h1[d], 15)])[-1]
+        exp = P.nearest_expiry(day)
+        ctx = V.make_ctx(prev, D, e, exp is not None and exp == day)
+        if not ctx:
+            continue
+        closes = [c for d, c in daily_closes(obj) if d < D]
+        reg = V.regime(closes[-60:]) if len(closes) >= 22 else "range"
+        trades, _, _ = E.run_month(hist3, sorted(hist3), D[:7])
+        pdh = [x for x in trades if x["D"] == D]
+        items = book(pdh, h1[D], 930, ctx, reg)
+        tg(f"📅 {day:%d %b}")
+        for it in items:
+            if it["skip"]:
+                if not it.get("silent"):
+                    tg(f"{hhmm(it['t_in'])}\n" + skip_msg(it))
+                continue
+            bo, k, typ, d = option_for(it, day)
+            o = dict(k=k, d=d)
+            if bo:
+                o.update(r=bo[1], exp=bo[0], px=P.opt_price_on(obj, bo[1], D, it["t_in"] + 1))
+            tg(f"{hhmm(it['t_in'])}\n" + entry_msg(it, o, False)); time.sleep(2)
+            if it.get("state") == "closed":
+                cur = P.opt_price_on(obj, o["r"], D, it["t_out"]) if o.get("r") else None
+                tg(f"{hhmm(it['t_out'])}\n" + exit_msg(it, o, cur)); time.sleep(2)
+    tg("🧪 TEST mudinjathu")
+
+def main():
+    obj = P.angel_login()
+    log(f"Angel login OK, v2 mode {P.MODE}")
+    if P.MODE == "demo":
+        demo(obj)
+    else:
+        live(obj)
+
+if __name__ == "__main__":
+    main()
