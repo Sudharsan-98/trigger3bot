@@ -226,3 +226,11 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Yesterday's regime (EMA20+slope, 5d move 1%, HH-HL 3d) does NOT predict today's open->close: up-days 43-56% in every regime; 2023-25 'UP' regime days avg -10.5.
 - 5m-close entries WITH regime (2R, SL candle extreme): 2026 positive for range breaks (EMA20: first-5m +7.6, 15m +6.0, 1hr +8.7) but 2023-25 negative (-2.4..-6.2). Only 2026 effect -> not robust. REJECTED as is.
 - Next idea: intraday regime (decide at 10:15 from today's own action) instead of yesterday.
+
+## FIRST-HOUR (9:15-10:15) RANGE BREAK — hr1_search.py / hr1_eval.py (1-min path, entry at next 1m open after signal close, cost 5, 2022-09..2026-12)
+- 1,062 configs; 174 positive in both 2022-24 (train) and 2025-26 (test).
+- Best simple: 15m close beyond first-hour H/L (10:15-14:00), SL = range MID, hold to 15:12, only when first-hour range = 0.4-0.9 x 20-day avg day range:
+  519tr win 48% +8.6/tr, every year + (22:+279 23:+1466 24:+1011 25:+327 26:+1376). Extra cost +5 still + all years. Range <0.4 loses badly.
+  0.5-0.8 version: 320tr +13.9/tr, 5/5 yrs, maxDD -815 (25k pts), avg R 79.
+- With PDH bot (2023-10..): PDH Rs+3.18L DD -32k | 1hr 1 lot Rs+1.27L DD -44k | both Rs+4.45L DD -51k (months+ 27/39 vs PDH 30/39).
+  1hr profit sits on PDH-bot days: same side as PDH trade 107tr Rs+1.36L; no-PDH days 265tr Rs+5.6k (~0).
