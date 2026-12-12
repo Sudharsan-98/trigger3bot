@@ -212,3 +212,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - => First-candle retest has NO real edge. The 12-yr FC results (3m->5m) carry the same bias. Recommend turning FC off.
 - Entry at SL level (1-min, fc_at_sl.py): A) same dir deeper retest @lv-5/-10, SL lv-20/25, 3R: NIFTY -1,530..-1,640, BN -1,157..-1,391 (every year -).
   B) reverse when old SL level breaks (failed break): NIFTY -355..-1,147, BN -40..-752. All negative. First candle family closed.
+
+## 1-min re-validation (12 Dec, after FC bias found)
+- PDH bot exits replayed on 1-min (pdh_1m_check.py): 2023-10..2026-12 engine +7,293 vs 1-min +7,353 -> OK, live-safe.
+- PM momentum on 1-min 2023-26 (pm_1m_check.py, market entry at 13:00): >80 maxR90 84tr avg +18.1 (+1,523, 3/4 yrs, 2023 -269); >40 maxR90 287tr +2,384.
