@@ -234,3 +234,10 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   0.5-0.8 version: 320tr +13.9/tr, 5/5 yrs, maxDD -815 (25k pts), avg R 79.
 - With PDH bot (2023-10..): PDH Rs+3.18L DD -32k | 1hr 1 lot Rs+1.27L DD -44k | both Rs+4.45L DD -51k (months+ 27/39 vs PDH 30/39).
   1hr profit sits on PDH-bot days: same side as PDH trade 107tr Rs+1.36L; no-PDH days 265tr Rs+5.6k (~0).
+
+## LAB CHECK (lab session 1 log, 7,392 variants, 135 PASS) — lab_verify.py, own 1-min engine, cost 5
+- first_candle retest SHORT (first 15m candle <=0.3 ATR14, 5m close below its low, retest of low that closes back below, enter next bar, SL = first-15m high, hold EOD, signal until 11:00):
+  134tr win49% PF1.74 +24.1/tr, all yrs + (22:+100 23:+464 24:+1142 25:+1063 26:+454). Market-order entry -> no fill bias.
+  Neighbours: fc20 sz0.3 PF1.77 all yrs +; sz0.45/0.6 weak (2023 -); fc30 fails; LONG side fails 2022-24.
+  With PDH bot (2023-10..): FC Rs+1.06L (99tr) DD-26k; both Rs+4.24L DD-26.6k (vs PDH alone 3.18L DD-31.7k).
+- midday_break up-regime long: PF1.3-1.5 but 2022/2025 negative -> weaker than our midday momentum; not used.
