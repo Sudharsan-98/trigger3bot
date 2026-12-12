@@ -268,3 +268,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   VWAP trailing (+1R start, 0.3ATR) PF1.64->1.89, better 4/5 yrs. System (7 setups) old exits 9.57L DD-30.8k -> Rules_2 10.85L DD-32.1k, lossM 12/52.
 - Rules_3 PE block (up-trend & ATR<180): blocks 63 PE tr Rs-21.7k (all in 2022-24, mostly 2023). FRAGILE: ATR<150 blocks +5k, <165 -9k, <200 +13k, <220 +55k (would hurt). Never fires 2025-26 (ATR 237-292). System 10.85L -> 11.07L, lossM 12->9. Curve-fit to 2023 -> not recommended.
 - Rules_4 (rules4_check.py): Rules_3 PE block removed (good). CloseLoc CE skip on down-trend: -6k blocked at 2%, but +9k at 2.5% -> fragile; alone DD -32k -> -41k. Expiry CE only in up-trend: blocked -6k..-17k across thresholds (consistent), kept up-CE + all yrs; alone 10.91L DD -33.4k. Both: 10.97L DD -38.5k. Verdict: skip CloseLoc CE filter; Expiry CE filter OK but tiny effect.
+
+## FINAL SYSTEM TEST (Rules_5) — research/final_system.py + final_tests.py (one place, all 7 setups, max 2 open)
+- VWAP rule = skip if ANY setup-1..5 signal came earlier that day (even if a filter skipped it); reading with filtered entries adds 41 trades worth Rs-20k.
+- BASE 1048tr win54% PF1.99 Rs10.23L DD-33k lossM 12/52 (22:+33k 23:+83k 24:+3.20L 25:+2.35L 26:+3.51L). Train PF1.80 / Test PF2.19.
+- Stress: cost10 7.86L | cost15 5.49L (2023 -34k) | entry +1min 8.71L | +2min 8.82L | +1min & cost10 6.34L (all yrs +). Max-2 rule skips 36 tr (-Rs46k profit, same DD).
+- Max losing streak 8, worst day -14.7k, worst month -14.7k, ~5 trades/week.
