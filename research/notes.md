@@ -266,3 +266,4 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   NEW v2 + ExpMom: Rs9.57L (vs 8.92L), DD -30.8k (vs -33.2k). 65/127 exp trades overlap an open NEW trade at 13:00.
 - Rules_2 exits (trail_check.py): Pivot trailing (+0.5R start, 0.5ATR) PF1.90->2.41 but gain mostly 2026 (+1120->+2519); 2025 lower (+412->+229). Neighbours similar.
   VWAP trailing (+1R start, 0.3ATR) PF1.64->1.89, better 4/5 yrs. System (7 setups) old exits 9.57L DD-30.8k -> Rules_2 10.85L DD-32.1k, lossM 12/52.
+- Rules_3 PE block (up-trend & ATR<180): blocks 63 PE tr Rs-21.7k (all in 2022-24, mostly 2023). FRAGILE: ATR<150 blocks +5k, <165 -9k, <200 +13k, <220 +55k (would hurt). Never fires 2025-26 (ATR 237-292). System 10.85L -> 11.07L, lossM 12->9. Curve-fit to 2023 -> not recommended.
