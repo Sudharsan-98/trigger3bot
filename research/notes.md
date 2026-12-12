@@ -257,3 +257,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   Rs (2022-09..): +0.94L DD-26k. NEW4+CloseLoc: 7.86L (vs 6.92L), DD same -53k, months+ 39/52.
 - VWAP Reclaim CE (other session): file 132 trades replicate on 1m, BUT rebuild from extra.py rule gives 407 signals (n4, until 14:30, 1R) PF0.87 all yrs -; file keeps 127 of them (+2428) and drops 280 (-3999) by a selection I can't reproduce. Legit "only when no other trade open" -> 248tr PF1.10, 2022 -. Not added.
 - NIFTY_v2_system_trades.csv: my 5 setups (833 identical trades) + VWAP CE; drops 210 of my trades worth Rs-91k with no rule I can find (not side/regime/overlap/month-loss). Need the v2 rules before trusting its higher total (Rs9.2L).
+- v2 PDF rules re-implemented (v2_filters.py) on my trade list, all inputs known at entry:
+  filters drop 209 tr (205 same as v2) win36% Rs-76k; train -52k / test -24k; all 16 neighbour thresholds drop losers in BOTH periods.
+  VWAP CE only on days with no earlier entry: 159tr win58% Rs+92k (22:-1k 23:+10k 24:+34k 25:+23k 26:+26k).
+  OLD 5: 7.24L DD-43.9k lossM 13 | 5+filters: 8.00L DD-36k | 5+filters+VWAP: 8.92L DD-33.2k lossM 11/52. -> ACCEPT v2.
