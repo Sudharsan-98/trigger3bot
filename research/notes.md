@@ -199,3 +199,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - NIFTY vs BN first candle (fc_nifty_vs_bn.py, 3 lots each, delta .65): 153 vs 116 trade days, only 41 common (40 same dir, entry <=10 min apart);
   common days: both won 9, both lost 16, split 15 (N Rs+8,647, BN Rs+34,830). Only-N days Rs+107,618, only-BN days Rs+88,189.
   2023-26: NIFTY Rs+1,16,265, BN Rs+1,23,019, total Rs+2,39,285; combined +months 37/48; every year +.
+
+## PDH bot engine (unchanged) on other indices, 2023-10..2026-12 (bot_other_index.py, Angel 3m, Rs with engine lots, delta .7)
+- NIFTY 243tr Rs+3,18,306 (30/38 months +). BANKNIFTY 180tr Rs+15,759 (17/38 months +, 2026 Rs-52,710): trades on NIFTY-days +36k, own-days -20k -> REJECTED.
+- SENSEX 197tr Rs+1,58,341 but 154 trades = same day+dir as NIFTY (+1.60L), own 43 = -1.7k -> duplicate of NIFTY, adds nothing. REJECTED.
