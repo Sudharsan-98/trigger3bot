@@ -59,3 +59,13 @@ def tot(L):
 print("\nOLD 5 setups      ",tot(A))
 print("5 + filters       ",tot(K))
 print("5 + filters + VWAP",tot(K+VW))
+
+print("\n==== OLD (PDH bot only) vs NEW v2, actual points, 1 lot")
+NEW=K+VW;OLD=[r for r in A if r['setup']=='PDH bot']
+for nm,L in (("OLD",OLD),("NEW",NEW)): print(nm,tot(L))
+mo=lambda L:{m:v for m,v in sorted((lambda M:[(k,M[k]) for k in M])(collections.Counter()).__iter__())} if False else None
+for nm,L in (("OLD",OLD),("NEW",NEW)):
+    M=collections.defaultdict(float);N=collections.Counter()
+    for r in L:
+        if r['date'][:4]=='2026': M[r['date'][:7]]+=r['rs'];N[r['date'][:7]]+=1
+    print(nm,"2026:",' '.join(f"{m[5:]}:{M[m]/1000:+.1f}k({N[m]})" for m in sorted(M)))

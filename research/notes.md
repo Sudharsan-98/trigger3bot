@@ -261,3 +261,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   filters drop 209 tr (205 same as v2) win36% Rs-76k; train -52k / test -24k; all 16 neighbour thresholds drop losers in BOTH periods.
   VWAP CE only on days with no earlier entry: 159tr win58% Rs+92k (22:-1k 23:+10k 24:+34k 25:+23k 26:+26k).
   OLD 5: 7.24L DD-43.9k lossM 13 | 5+filters: 8.00L DD-36k | 5+filters+VWAP: 8.92L DD-33.2k lossM 11/52. -> ACCEPT v2.
+- Expiry Momentum (user rule, expiry_momo.py): expiry days (Thu, Tue from Sep-2025, holiday->prev day), 12:55 5m close vs open >0.2ATR & same side of day-avg -> 13:00 entry, SL 0.2ATR, exit 15:15.
+  127tr win46% PF1.55, all yrs + (22:+118 23:+121 24:+309 25:+252 26:+735). Neighbours thr0.15-0.3 & SL0.3 all yrs +; SL0.15 & 13:30 weak. Non-expiry days PF1.00 -> expiry effect real.
+  NEW v2 + ExpMom: Rs9.57L (vs 8.92L), DD -30.8k (vs -33.2k). 65/127 exp trades overlap an open NEW trade at 13:00.
