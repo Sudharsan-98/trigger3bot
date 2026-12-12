@@ -221,3 +221,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Day behaviour 2026: avg range 154 (Aug) .. 384 (Mar); trend days 33-67%; day high made in 1st hour 17-67% depending on month; both sides of first 5m candle broken 32-68% of days; inside-PD days only 5-17%.
 - FC paths: +3R before SL 43% (2026) vs 31% (2023-25). Many SL'd trades later go +3R, but wider SL (10-40 pts) x targets (1-3R): all negative 2023-25 -> not a fix.
 - Generic 5m-close entries (first-5m break, 15m/1hr range break, PDH/PDL break, PDH/PDL wick rejection, 1hr H/L rejection) with SL=candle extreme, 1-3R: ALL negative after cost in 2023-25 AND 2026 (-1..-12/tr). No simple-level edge; PDH bot's filters are what create its edge.
+
+## Regime split (user idea: classify up/down/consolidation the day before, trade only with it) — regime_study.py, 1-min path
+- Yesterday's regime (EMA20+slope, 5d move 1%, HH-HL 3d) does NOT predict today's open->close: up-days 43-56% in every regime; 2023-25 'UP' regime days avg -10.5.
+- 5m-close entries WITH regime (2R, SL candle extreme): 2026 positive for range breaks (EMA20: first-5m +7.6, 15m +6.0, 1hr +8.7) but 2023-25 negative (-2.4..-6.2). Only 2026 effect -> not robust. REJECTED as is.
+- Next idea: intraday regime (decide at 10:15 from today's own action) instead of yesterday.
