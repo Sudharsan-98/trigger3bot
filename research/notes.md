@@ -264,3 +264,5 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - Expiry Momentum (user rule, expiry_momo.py): expiry days (Thu, Tue from Sep-2025, holiday->prev day), 12:55 5m close vs open >0.2ATR & same side of day-avg -> 13:00 entry, SL 0.2ATR, exit 15:15.
   127tr win46% PF1.55, all yrs + (22:+118 23:+121 24:+309 25:+252 26:+735). Neighbours thr0.15-0.3 & SL0.3 all yrs +; SL0.15 & 13:30 weak. Non-expiry days PF1.00 -> expiry effect real.
   NEW v2 + ExpMom: Rs9.57L (vs 8.92L), DD -30.8k (vs -33.2k). 65/127 exp trades overlap an open NEW trade at 13:00.
+- Rules_2 exits (trail_check.py): Pivot trailing (+0.5R start, 0.5ATR) PF1.90->2.41 but gain mostly 2026 (+1120->+2519); 2025 lower (+412->+229). Neighbours similar.
+  VWAP trailing (+1R start, 0.3ATR) PF1.64->1.89, better 4/5 yrs. System (7 setups) old exits 9.57L DD-30.8k -> Rules_2 10.85L DD-32.1k, lossM 12/52.
