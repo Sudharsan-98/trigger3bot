@@ -124,7 +124,7 @@ def _close_loc(f, prev, atr):
     hi = max(z[2] for z in f[:2]); lo = min(z[3] for z in f[:2])
     for k in range(2, len(f)):
         z = f[k]
-        if z[0] > 660:
+        if z[0] > 630:                   # entry at the next candle open, 10:45 at the latest (Rules v6)
             return None
         if dd == 1 and z[4] > hi:
             return dict(t=z[0] + 15, side=1, slf=lambda ent, v=max(lo, z[4] - 0.5 * atr): v)
