@@ -1,5 +1,5 @@
 # PDH/PDL live signal bot (NIFTY 50) -> Telegram.  Does NOT place orders.
-# Strategy logic: pdh_engine.py (same code as the 2023-2026 backtest) + fc_engine.py (first-candle retest, separate messages).
+# Strategy logic: pdh_engine.py (same code as the 2023-2026 backtest) + fc_engine.py (first-candle retest on NIFTY + BANKNIFTY, separate messages).
 # Data: Angel One SmartAPI 3-min candles.  Option: nearest expiry, ITM depth by days to expiry, 1 lot = 65.
 import os, sys, time, json, datetime as dt
 import requests, pyotp
@@ -132,9 +132,9 @@ def today_bars(obj):
     cut = mins(t - dt.timedelta(seconds=3))
     return [x for x in b if x["m"] + 3 <= cut]                      # completed 3-min candles only
 
-def today_bars_1m(obj):
+def today_bars_1m(obj, token=NIFTY_TOKEN):
     t = now()
-    rows = get_candles(obj, "NSE", NIFTY_TOKEN, "ONE_MINUTE", t.replace(hour=9, minute=15), t)
+    rows = get_candles(obj, "NSE", token, "ONE_MINUTE", t.replace(hour=9, minute=15), t)
     days = {}
     for ts, o, h, l, c, *_ in rows:
         ts = dt.datetime.fromisoformat(ts).astimezone(IST)
@@ -146,23 +146,23 @@ def today_bars_1m(obj):
 
 # ---------------- options ----------------
 SCRIP_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
-_SCRIP = []
+_SCRIP = {}
 
-def load_scrips():
-    global _SCRIP
+def load_scrips(name="NIFTY"):
     if not _SCRIP:
         try:
             data = requests.get(SCRIP_URL, timeout=90).json()
-            _SCRIP = [r for r in data if r.get("exch_seg") == "NFO" and r.get("name") == "NIFTY" and r.get("instrumenttype") == "OPTIDX"]
-            log(f"scrip master: {len(_SCRIP)} NIFTY options")
+            for nm in ("NIFTY", "BANKNIFTY"):
+                _SCRIP[nm] = [r for r in data if r.get("exch_seg") == "NFO" and r.get("name") == nm and r.get("instrumenttype") == "OPTIDX"]
+            log(f"scrip master: {len(_SCRIP['NIFTY'])} NIFTY, {len(_SCRIP['BANKNIFTY'])} BANKNIFTY options")
         except Exception as e:
             log("scrip master failed " + repr(e))
-    return _SCRIP
+    return _SCRIP.get(name, [])
 
-def find_option(strike, typ, ref=None):
+def find_option(strike, typ, ref=None, name="NIFTY"):
     """nearest expiry (today's expiry allowed) - same as the backtest"""
     today = ref or now().date(); best = None
-    for r in load_scrips():
+    for r in load_scrips(name):
         try:
             exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
             if exp >= today and abs(float(r["strike"]) / 100 - strike) < 0.01 and r["symbol"].endswith(typ):
@@ -198,9 +198,9 @@ def opt_price_on(obj, r, day, m):
     except Exception:
         return None
 
-def nearest_expiry(ref=None):
+def nearest_expiry(ref=None, name="NIFTY"):
     today = ref or now().date(); best = None
-    for r in load_scrips():
+    for r in load_scrips(name):
         try:
             exp = dt.datetime.strptime(r["expiry"], "%d%b%Y").date()
             if exp >= today and (best is None or exp < best):
@@ -256,47 +256,132 @@ def lock_msg(t, o, cur):
     lv = f"₹{o['px'] + delta_for(depth, dte) * t['R']:.0f}" if o.get("px") else f"NIFTY {t['e'] + t['side'] * t['R']:.0f}"
     return f"📘 PDH BOT\n🔒 SL-ஐ {lv}-க்கு மாத்துங்க (profit lock)" + (f"\nNow ₹{cur:.0f}" if cur else "")
 
-# ---------------- first-candle strategy messages (look different on purpose) ----------------
-FC_HEAD = "🟣🟣 FIRST CANDLE 🟣🟣"
+# ---------------- first-candle strategy (NIFTY + BANKNIFTY), messages look different on purpose ----------------
+FC_IDX = [   # BANKNIFTY first: on a day both trigger the same way, BANKNIFTY is taken
+    dict(key="banknifty", name="BANKNIFTY", token="99926009", lot=30, step=100, head="🟪🟪 BANKNIFTY FIRST CANDLE 🟪🟪"),
+    dict(key="nifty", name="NIFTY", token=NIFTY_TOKEN, lot=65, step=50, head="🟣🟣 NIFTY FIRST CANDLE 🟣🟣"),
+]
 FC_WHY = {"TARGET": "Target hit 🎯", "SL": "SL hit ❌", "EOD": "Day end 3:15"}
+FC_APLUS_F = 0.25    # first 5-min range > 25% of 20-day avg day range, or open outside yesterday's range -> 2 lots
 
-def fc_ready_msg(r):
+def fc_strike(cfg, e, side, ref=None):
+    """NIFTY: same ITM rule as the PDH bot.  BANKNIFTY (monthly only): ITM 300."""
+    if cfg["key"] == "nifty":
+        return strike_for(e, side, ref)
+    atm = round(e / 100) * 100
+    return ((atm - 300, "CE") if side == 1 else (atm + 300, "PE")) + (300, 9)
+
+def fc_delta(cfg, depth, dte):
+    return delta_for(depth, dte) if cfg["key"] == "nifty" else 0.65
+
+def fc_daily(obj, cfg):
+    """previous ~30 daily candles -> (yesterday high, low, 20-day avg range) for the A+ check"""
+    t = now()
+    rows = get_candles(obj, "NSE", cfg["token"], "ONE_DAY", t - dt.timedelta(days=45), t)
+    d = [(dt.datetime.fromisoformat(r[0]).astimezone(IST).date(), float(r[2]), float(r[3])) for r in rows]
+    d = [x for x in d if x[0] < t.date()]
+    if len(d) < 5:
+        return None
+    rng = [h - l for _, h, l in d[-20:]]
+    return dict(pdh=d[-1][1], pdl=d[-1][2], avg=sum(rng) / len(rng))
+
+def fc_hist_daily(obj, cfg, days=80):
+    t = now()
+    rows = get_candles(obj, "NSE", cfg["token"], "ONE_DAY", t - dt.timedelta(days=days), t)
+    return [(dt.datetime.fromisoformat(r[0]).astimezone(IST).date().isoformat(), float(r[2]), float(r[3])) for r in rows]
+
+def fc_dly_for(hist, day):
+    d = [x for x in hist if x[0] < day]
+    if len(d) < 5:
+        return None
+    rng = [h - l for _, h, l in d[-20:]]
+    return dict(pdh=d[-1][1], pdl=d[-1][2], avg=sum(rng) / len(rng))
+
+def fc_past_days(obj, cfg, start):
+    rows = get_candles(obj, "NSE", cfg["token"], "ONE_MINUTE", start.replace(hour=9, minute=15), now())
+    byday = {}
+    for ts, o_, h, l, c, *_ in rows:
+        ts = dt.datetime.fromisoformat(ts).astimezone(IST); m = mins(ts)
+        if 555 <= m <= 929 and ts.date().isoformat() < now().date().isoformat():
+            byday.setdefault(ts.date().isoformat(), []).append(dict(o=float(o_), h=float(h), l=float(l), c=float(c), m=m, step=1))
+    return {D: sorted(v, key=lambda x: x["m"]) for D, v in byday.items()}
+
+def fc_history(obj, start):
+    """first-candle trades for past days on both indices, with lots and the same-day priority rule"""
+    out = []; per = {}
+    for cfg in FC_IDX:
+        hd = fc_hist_daily(obj, cfg); days = fc_past_days(obj, cfg, start)
+        per[cfg["key"]] = {D: (FC.fc_day(b), b, fc_dly_for(hd, D)) for D, b in days.items()}
+    for D in sorted(set(per["nifty"]) | set(per["banknifty"])):
+        rs = {k: per[k].get(D, (None, None, None))[0] for k in per}
+        keep = fc_keep(rs)
+        for cfg in FC_IDX:
+            r, b, dly = per[cfg["key"]].get(D, (None, None, None))
+            if not r or r["state"] == "skip":
+                continue
+            if keep and keep != cfg["key"]:
+                continue
+            out.append((D, cfg, r, 2 if fc_aplus(b, dly) else 1))
+    return out
+
+def fc_aplus(bars, dly):
+    if not bars or not dly:
+        return False
+    f = [b for b in bars if b["m"] < 560]
+    if not f:
+        return False
+    o = f[0]["o"]; r5 = max(b["h"] for b in f) - min(b["l"] for b in f)
+    return o > dly["pdh"] or o < dly["pdl"] or r5 > FC_APLUS_F * dly["avg"]
+
+def fc_ready_msg(r, cfg, lots):
     typ = "CE" if r["side"] == 1 else "PE"
     what = "ஹை" if r["side"] == 1 else "லோ"
-    return (f"{FC_HEAD}\n👀 {typ} READY - {FC.FC_LOTS} LOT\n"
+    return (f"{cfg['head']}\n👀 {typ} READY - {lots} LOT" + (" (A+ நாள்)" if lots == 2 else "") + "\n"
             f"முதல் 5 நிமிஷ கேண்டில் {what} {r['lv']:.0f} உடைஞ்சுது\n"
-            f"NIFTY {r['zone']:.0f}-க்கு திரும்ப வந்தா தான் BUY {typ}\n"
+            f"{cfg['name']} {r['zone']:.0f}-க்கு திரும்ப வந்தா தான் BUY {typ}\n"
             f"{hhmm(r['until'])} வரை wait. இப்போ buy பண்ணாதீங்க")
 
-def fc_entry_msg(r, o, late, ref=None):
-    k, typ, depth, dte = strike_for(r["e"], r["side"], ref)
-    d = delta_for(depth, dte)
-    name = f"{o['exp']:%d%b} {k} {typ}".upper() if o.get("exp") else f"{k} {typ}"
-    lines = [FC_HEAD, ("⚠️ LATE - " if late else "") + f"✅ BUY {typ} NOW - {FC.FC_LOTS} LOT", name]
+def fc_entry_msg(r, o, late, cfg, lots, ref=None):
+    k, typ, depth, dte = fc_strike(cfg, r["e"], r["side"], ref)
+    d = fc_delta(cfg, depth, dte)
+    name = f"{cfg['name']} {o['exp']:%d%b} {k} {typ}".upper() if o.get("exp") else f"{cfg['name']} {k} {typ}"
+    lines = [cfg["head"], ("⚠️ LATE - " if late else "") + f"✅ BUY {typ} NOW - {lots} LOT", name]
     px = o.get("px")
     if px:
         lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * r['R'], 0):.0f}  |  Target: ₹{px + d * abs(r['t2'] - r['e']):.0f}"]
-    lines.append(f"(NIFTY {r['e']:.0f} | SL {r['sl']:.0f} | Target {r['t2']:.0f})")
+    lines.append(f"({cfg['name']} {r['e']:.0f} | SL {r['sl']:.0f} | Target {r['t2']:.0f})")
     return "\n".join(lines)
 
-def fc_entry_msg_on(r, o, ref):
-    return fc_entry_msg(r, o, False, ref)
-
-def fc_exit_msg(r, o, cur):
-    l2 = f"NIFTY {r['pts']:+.0f} points"
+def fc_exit_msg(r, o, cur, cfg, lots):
+    l2 = f"{cfg['name']} {r['pts']:+.0f} points"
     if cur and o.get("px"):
-        pl = (cur - o["px"]) * LOT * FC.FC_LOTS
-        l2 = f"₹{o['px']:.0f} → ₹{cur:.0f} = {'+' if pl >= 0 else '-'}₹{abs(pl):,.0f} ({FC.FC_LOTS} lot)"
-    return f"{FC_HEAD}\n⏹ EXIT NOW - {FC_WHY.get(r['why'], r['why'])}\n{l2}"
+        pl = (cur - o["px"]) * cfg["lot"] * lots
+        l2 = f"₹{o['px']:.0f} → ₹{cur:.0f} = {'+' if pl >= 0 else '-'}₹{abs(pl):,.0f} ({lots} lot)"
+    return f"{cfg['head']}\n⏹ EXIT NOW - {FC_WHY.get(r['why'], r['why'])}\n{l2}"
 
-def fc_cancel_msg(r):
+def fc_cancel_msg(r, cfg):
     why = "retest வரல" if r.get("why") == "no retest" else "SL லெவல் முதல்ல அடிச்சுது" if r.get("why") == "SL first" else "ரிஸ்க் சரியில்ல"
-    return f"{FC_HEAD}\n❎ {why} - இன்னைக்கு first candle ட்ரேட் இல்ல"
+    return f"{cfg['head']}\n❎ {why} - இன்னைக்கு ட்ரேட் இல்ல"
 
-def fc_as_trade(r):
+def fc_switch_msg(cfg):
+    return f"{cfg['head']}\n↪️ BANKNIFTY-லயும் அதே setup வந்துருக்கு - NIFTY வேண்டாம், BANKNIFTY மட்டும் எடுங்க"
+
+def fc_as_trade(r, cfg, lots, day=None):
     """first-candle result in the PDH trade-log format (pts doubled like the engine)"""
-    return dict(D=now().date().isoformat(), nm="firstCandle", side=r["side"], e=r["e"], R=r["R"], em=r["em"],
-                xm=r["xm"], why=r["why"], pts=2 * r["pts"], lots=FC.FC_LOTS)
+    return dict(D=day or now().date().isoformat(), nm="firstCandle" + ("" if cfg["key"] == "nifty" else "BN"), side=r["side"],
+                e=r["e"], R=r["R"], em=r["em"], xm=r["xm"], why=r["why"], pts=2 * r["pts"], lots=lots, lotsize=cfg["lot"])
+
+def fc_keep(rs):
+    """both indices set up the same way today -> keep one (restart safe: decided only from the candles).
+    keep NIFTY only if it entered first; otherwise BANKNIFTY."""
+    bn, ni = rs.get("banknifty"), rs.get("nifty")
+    act = lambda r: r is not None and r.get("state") in ("wait", "open", "closed")
+    if not (act(bn) and act(ni)) or bn["side"] != ni["side"]:
+        return None
+    ent = lambda r: r["state"] in ("open", "closed")
+    if ent(ni) and (not ent(bn) or ni["em"] < bn["em"]):
+        return "nifty"
+    return "banknifty"
 
 # ---------------- trade log (saved in GitHub: data/pdh_trades.csv) ----------------
 TRADE_LOG = os.path.join("data", "pdh_trades.csv")
@@ -308,7 +393,7 @@ def save_trade(t, o, cur_opt):
     sym = o["r"]["symbol"] if o.get("r") else f"{k}{typ}"
     pts = t["pts"] / 2
     op_in, op_out = o.get("px"), cur_opt
-    rs = round((op_out - op_in) * LOT * lots_of(t)) if (op_in and op_out) else ""
+    rs = round((op_out - op_in) * t.get("lotsize", LOT) * lots_of(t)) if (op_in and op_out) else ""
     with open(TRADE_LOG, "a", encoding="utf-8") as f:
         if new:
             f.write("date,setup,type,option,entry_time,nifty_entry,risk_pts,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_total,lots\n")
@@ -346,27 +431,21 @@ def replay(obj, n_days=10):
             lines.append(f"{mth}: monthly stop (-250) hit")
     lines.append(f"Total (1 lot, charges kazhichu): {tot:+.0f} NIFTY points")
     tg("\n".join(lines))
-    # first-candle strategy on 1-min data
+    # first-candle strategy (NIFTY + BANKNIFTY) on 1-min data
     try:
-        end = now(); start = end - dt.timedelta(days=20)
-        rows = get_candles(obj, "NSE", NIFTY_TOKEN, "ONE_MINUTE", start.replace(hour=9, minute=15), end)
-        byday = {}
-        for ts, o, h, l, c, *_ in rows:
-            ts = dt.datetime.fromisoformat(ts).astimezone(IST); m = mins(ts)
-            if 555 <= m <= 929:
-                byday.setdefault(ts.date().isoformat(), []).append(dict(o=float(o), h=float(h), l=float(l), c=float(c), m=m, step=1))
-        fl = [f"{FC_HEAD}\nREPLAY - kadaisi {n_days} naal ({FC.FC_LOTS} lot)"]; ft = 0.0
-        for D in sorted(byday)[-n_days:]:
-            r = FC.fc_day(sorted(byday[D], key=lambda x: x["m"]))
-            if not r:
-                fl.append(f"{D[5:]} break illa"); continue
+        hist = fc_history(obj, now() - dt.timedelta(days=20))
+        days = sorted({D for D, *_ in hist})[-n_days:]
+        fl = [f"🟣🟪 FIRST CANDLE REPLAY - kadaisi {n_days} naal (A+ = 2 lot, illana 1)"]; ft = 0.0
+        for D, cfg, r, lots in hist:
+            if D not in days:
+                continue
             typ = "CE" if r["side"] == 1 else "PE"
             if r["state"] == "closed":
-                ft += (r["pts"] - E.COST_PTS) * FC.FC_LOTS
-                fl.append(f"{D[5:]} {hhmm(r['em'])} {typ} @ {r['e']:.0f}  R {r['R']:.0f}  ->  {r['why']} {hhmm(r['xm'])}  {r['pts']:+.0f}")
+                rs = (r["pts"] - E.COST_PTS * r["K"]) * 0.65 * cfg["lot"] * lots; ft += rs
+                fl.append(f"{D[5:]} {cfg['name']} {hhmm(r['em'])} {typ} x{lots} @ {r['e']:.0f} R {r['R']:.0f} -> {r['why']} {hhmm(r['xm'])} {r['pts']:+.0f} (≈₹{rs:+,.0f})")
             else:
-                fl.append(f"{D[5:]} {typ} {r['state']} ({r.get('why', '')})")
-        fl.append(f"Total ({FC.FC_LOTS} lot, charges kazhichu): {ft:+.0f} NIFTY points")
+                fl.append(f"{D[5:]} {cfg['name']} {typ} {r['state']} ({r.get('why', '')})")
+        fl.append(f"Total (approx, charges kazhichu): ₹{ft:+,.0f}")
         tg("\n".join(fl))
     except Exception as e:
         log("fc replay error " + repr(e)[:200])
@@ -409,32 +488,22 @@ def demo(obj, month=None):
     nfc = 0
     try:
         start = dt.datetime.fromisoformat(month + "-01").replace(tzinfo=IST)
-        rows = get_candles(obj, "NSE", NIFTY_TOKEN, "ONE_MINUTE", start.replace(hour=9, minute=15), now())
-        byday = {}
-        for ts, o_, h, l, c, *_ in rows:
-            ts = dt.datetime.fromisoformat(ts).astimezone(IST); m = mins(ts)
-            if 555 <= m <= 929 and ts.date().isoformat() < now().date().isoformat():
-                byday.setdefault(ts.date().isoformat(), []).append(dict(o=float(o_), h=float(h), l=float(l), c=float(c), m=m, step=1))
-        for D in sorted(byday):
-            r = FC.fc_day(sorted(byday[D], key=lambda x: x["m"]))
-            if not r or r["state"] == "skip":
-                continue
-            ev.append((D, r["ready_m"], 0, fc_ready_msg(r)))
+        for D, cfg, r, lots in fc_history(obj, start):
+            ev.append((D, r["ready_m"], 0, fc_ready_msg(r, cfg, lots)))
             if r["state"] == "cancel":
-                ev.append((D, r.get("xm", r["until"]), 4, fc_cancel_msg(r))); continue
+                ev.append((D, r.get("xm", r["until"]), 4, fc_cancel_msg(r, cfg))); continue
             if r["state"] != "closed":
                 continue
             nfc += 1
             ref = dt.date.fromisoformat(D)
-            k, typ, depth, dte = strike_for(r["e"], r["side"], ref)
-            bo = find_option(k, typ, ref)
+            kk, typ, _, _ = fc_strike(cfg, r["e"], r["side"], ref)
+            bo = find_option(kk, typ, ref, name=cfg["name"])
             o = {}
             if bo:
                 o = dict(r=bo[1], exp=bo[0], px=opt_price_on(obj, bo[1], D, r["em"] + 1))
-            r2 = dict(r)
-            ev.append((D, r["em"] + 1, 1, fc_entry_msg_on(r2, o, ref)))
+            ev.append((D, r["em"] + 1, 1, fc_entry_msg(r, o, False, cfg, lots, ref)))
             cur = opt_price_on(obj, o["r"], D, r["xm"]) if o.get("r") else None
-            ev.append((D, r["xm"], 4, fc_exit_msg(r, o, cur)))
+            ev.append((D, r["xm"], 4, fc_exit_msg(r, o, cur, cfg, lots)))
     except Exception as e:
         log("fc demo error " + repr(e)[:200])
     tg(f"🧪 TEST - {month} trades, live messages maadhiri (real trade illa)")
@@ -460,7 +529,8 @@ def check_today(obj):
     trades, mpts, stopped = E.run_month(days, DL, today[:7], live=True)
     log(f"CHECK month pts {mpts:+.0f} stopped {stopped}")
     try:
-        log(f"CHECK FIRST CANDLE {FC.fc_day(today_bars_1m(obj))}")
+        for cfg in FC_IDX:
+            log(f"CHECK FIRST CANDLE {cfg['name']} {FC.fc_day(today_bars_1m(obj, cfg['token']))}")
     except Exception as e:
         log("CHECK FC error " + repr(e)[:200])
     for t in trades:
@@ -484,53 +554,89 @@ def live(obj):
     if RESP_START == 0:
         tg(f"✅ Bot ON ({now():%d %b})")
     sent = set(); opts = {}; stop_sent = False; last_bar = None; empty_since = None
-    fc = dict(done=False, last=0.0, o={}, sent=set())
+    FCS = {c["key"]: dict(cfg=c, done=False, o={}, sent=set(), r=None, lots=None, dly=None) for c in FC_IDX}
+    fcg = dict(last=0.0)
+    pdh_open = dict(now=False)            # is a PDH-bot trade open right now (for the 1-lot rule)
+
+    def fc_all_done():
+        return all(x["done"] for x in FCS.values())
+
+    def fc_open_other(key):
+        return pdh_open["now"] or any(k != key and x["r"] is not None and x["r"].get("state") == "open" and not x["done"]
+                                      for k, x in FCS.items())
 
     def fc_step():
-        """first-candle strategy: recomputed from today's 1-min candles (restart safe, same as backtest)"""
+        """first-candle strategy on NIFTY + BANKNIFTY: recomputed from today's 1-min candles (restart safe)"""
         m = mins(now())
-        if fc["done"] or m < 561 or time.time() - fc["last"] < 50:
+        if fc_all_done() or m < 561 or time.time() - fcg["last"] < 50:
             return
-        fc["last"] = time.time()
-        r = FC.fc_day(today_bars_1m(obj))
-        if r is None:
-            if m >= 572:                      # 9:25 candle closed, no break -> nothing today
-                fc["done"] = True; log("first candle: no break by 9:30")
-            return
-        st = r["state"]
-        if st == "skip":
-            fc["done"] = True; log("first candle: break against first candle colour - skip"); return
-        if st == "wait" and "ready" not in fc["sent"]:
-            fc["sent"].add("ready")
-            if r["ready_m"] >= RESP_START:
-                tg(fc_ready_msg(r)); fc["sent"].add("ready_tg")
-        if st == "cancel":
-            fc["done"] = True
-            if "ready_tg" in fc["sent"]:
-                tg(fc_cancel_msg(r))
-            log(f"first candle: cancelled ({r.get('why')})"); return
-        if st in ("open", "closed"):
-            o = fc["o"]
-            if not o:
-                k, typ, _, _ = strike_for(r["e"], r["side"])
-                bo = find_option(k, typ)
-                if bo:
-                    o.update(r=bo[1], exp=bo[0])
-                    o["px"] = opt_ltp(obj, bo[1]) if r["em"] >= m - 4 else (opt_price_at(obj, bo[1], r["em"] + 1) or opt_ltp(obj, bo[1]))
-            if "entry" not in fc["sent"]:
-                fc["sent"].add("entry")
-                if r["em"] >= RESP_START:
-                    tg(fc_entry_msg(r, o, late=r["em"] < m - 4))
-            if st == "closed" and "exit" not in fc["sent"]:
-                fc["sent"].add("exit"); fc["done"] = True
-                if r["xm"] >= RESP_START:
-                    cur = opt_ltp(obj, o["r"]) if o.get("r") else None
-                    tg(fc_exit_msg(r, o, cur))
-                    try:
-                        save_trade(fc_as_trade(r), o, cur)
-                    except Exception as e:
-                        log("save_trade error " + repr(e)[:200])
-        log(f"first candle: {st} side {r['side']} lv {r['lv']:.1f}" + (f" e {r['e']:.1f} sl {r['sl']:.1f} t2 {r['t2']:.1f}" if "e" in r else ""))
+        fcg["last"] = time.time()
+        bars = {}
+        for k, x in FCS.items():
+            if x["done"]:
+                continue
+            bars[k] = today_bars_1m(obj, x["cfg"]["token"])
+            x["r"] = FC.fc_day(bars[k])
+            if x["dly"] is None:
+                try:
+                    x["dly"] = fc_daily(obj, x["cfg"]) or {}
+                except Exception as e:
+                    log("fc daily error " + repr(e)[:150]); x["dly"] = {}
+        keep = fc_keep({k: x["r"] for k, x in FCS.items()})
+        if keep:
+            drop = "nifty" if keep == "banknifty" else "banknifty"
+            d = FCS[drop]
+            if not d["done"]:
+                d["done"] = True
+                if drop == "nifty" and "ready_tg" in d["sent"] and "entry" not in d["sent"]:
+                    tg(fc_switch_msg(d["cfg"]))
+                log(f"first candle: both indices same side - keep {keep}, drop {drop}")
+        for k, x in FCS.items():
+            if x["done"]:
+                continue
+            cfg, r = x["cfg"], x["r"]
+            if r is None:
+                if m >= 572:
+                    x["done"] = True; log(f"first candle {k}: no break by 9:30")
+                continue
+            st = r["state"]
+            if st == "skip":
+                x["done"] = True; log(f"first candle {k}: break against first candle colour - skip"); continue
+            if x["lots"] is None:
+                x["lots"] = 2 if fc_aplus(bars.get(k), x["dly"]) else 1
+            if st == "wait" and "ready" not in x["sent"]:
+                x["sent"].add("ready")
+                if r["ready_m"] >= RESP_START:
+                    tg(fc_ready_msg(r, cfg, x["lots"])); x["sent"].add("ready_tg")
+            if st == "cancel":
+                x["done"] = True
+                if "ready_tg" in x["sent"]:
+                    tg(fc_cancel_msg(r, cfg))
+                log(f"first candle {k}: cancelled ({r.get('why')})"); continue
+            if st in ("open", "closed"):
+                o = x["o"]
+                if not o:
+                    if fc_open_other(k):
+                        x["lots"] = 1                     # another trade already open -> 1 lot only
+                    kk, typ, _, _ = fc_strike(cfg, r["e"], r["side"])
+                    bo = find_option(kk, typ, name=cfg["name"])
+                    if bo:
+                        o.update(r=bo[1], exp=bo[0])
+                        o["px"] = opt_ltp(obj, bo[1]) if r["em"] >= m - 4 else (opt_price_at(obj, bo[1], r["em"] + 1) or opt_ltp(obj, bo[1]))
+                if "entry" not in x["sent"]:
+                    x["sent"].add("entry")
+                    if r["em"] >= RESP_START:
+                        tg(fc_entry_msg(r, o, r["em"] < m - 4, cfg, x["lots"]))
+                if st == "closed" and "exit" not in x["sent"]:
+                    x["sent"].add("exit"); x["done"] = True
+                    if r["xm"] >= RESP_START:
+                        cur = opt_ltp(obj, o["r"]) if o.get("r") else None
+                        tg(fc_exit_msg(r, o, cur, cfg, x["lots"]))
+                        try:
+                            save_trade(fc_as_trade(r, cfg, x["lots"]), o, cur)
+                        except Exception as e:
+                            log("save_trade error " + repr(e)[:200])
+            log(f"first candle {k}: {st} side {r['side']} lv {r['lv']:.1f} lots {x['lots']}" + (f" e {r['e']:.1f} sl {r['sl']:.1f} t2 {r['t2']:.1f}" if "e" in r else ""))
 
     while True:
         try:
@@ -548,7 +654,7 @@ def live(obj):
                 secs = t_now.hour * 3600 + t_now.minute * 60 + t_now.second
                 due = (last_bar + 6) * 60 + 8
                 if secs < due:
-                    time.sleep(max(5, min(due - secs, 60 if not fc["done"] else 190)))
+                    time.sleep(max(5, min(due - secs, 60 if not fc_all_done() else 190)))
                     continue
             bars = today_bars(obj)
             if not bars:
@@ -571,10 +677,15 @@ def live(obj):
                 stop_sent = True
                 if RESP_START == 0:
                     tg("⛔ Monthly loss limit hit - indha maasam trade illa")
+            pdh_open["now"] = any(x["open"] for x in trades if x["D"] == today)
             for t in [x for x in trades if x["D"] == today]:
                 key = t["em"]
                 o = opts.setdefault(key, {})
-                if not o:
+                if "lots" not in o:
+                    fc_busy = any(x["r"] is not None and x["r"].get("state") == "open" for x in FCS.values())
+                    o["lots"] = 1 if fc_busy else lots_of(t)
+                t = dict(t, lots=o["lots"])
+                if not o.get("r"):
                     k, typ, _, _ = strike_for(t["e"], t["side"])
                     bo = find_option(k, typ)
                     if bo:
@@ -620,7 +731,7 @@ def live(obj):
         # wake up just after the next 3-min candle closes
         t = now()
         wait = (3 - (t.minute % 3)) * 60 - t.second + 8
-        if not fc["done"] and mins(t) >= 558:
+        if not fc_all_done() and mins(t) >= 558:
             wait = min(wait, 60)                      # first-candle trade needs 1-min checks
         time.sleep(max(5, min(wait, 190)))
     if END_MIN >= 920:
