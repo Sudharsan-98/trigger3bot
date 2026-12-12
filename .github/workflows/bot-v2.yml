@@ -1,6 +1,6 @@
 name: bot-v2
-# NOT scheduled yet: runs only when started by hand (Actions -> bot-v2 -> Run workflow).
-# To go live: add the two schedules from pdh.yml here and point the cron-job.org jobs to this workflow.
+# Started by cron-job.org (GitHub API workflow_dispatch): 9:05 IST with test=p1, 12:35 IST with test=p2.
+# No GitHub schedule on purpose (GitHub cron runs late / fails).
 on:
   workflow_dispatch:
     inputs:
