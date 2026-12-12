@@ -210,3 +210,5 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - BANKNIFTY 1-min: 199tr -455 (vs 5m +1,028). 83 extra trades = -1,588.
 - Live-safe "5m-confirmed then enter next open": NIFTY & BN strongly negative.
 - => First-candle retest has NO real edge. The 12-yr FC results (3m->5m) carry the same bias. Recommend turning FC off.
+- Entry at SL level (1-min, fc_at_sl.py): A) same dir deeper retest @lv-5/-10, SL lv-20/25, 3R: NIFTY -1,530..-1,640, BN -1,157..-1,391 (every year -).
+  B) reverse when old SL level breaks (failed break): NIFTY -355..-1,147, BN -40..-752. All negative. First candle family closed.
