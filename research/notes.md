@@ -241,3 +241,6 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   Neighbours: fc20 sz0.3 PF1.77 all yrs +; sz0.45/0.6 weak (2023 -); fc30 fails; LONG side fails 2022-24.
   With PDH bot (2023-10..): FC Rs+1.06L (99tr) DD-26k; both Rs+4.24L DD-26.6k (vs PDH alone 3.18L DD-31.7k).
 - midday_break up-regime long: PF1.3-1.5 but 2022/2025 negative -> weaker than our midday momentum; not used.
+- FC15 short filters (fc15_combo.py): gap down < -30 (25k pts) = 17tr PF0.52, loses 2022-24 -> SKIP. With skip: 117tr PF2.05 +31/tr, all yrs + (22:+216 23:+624 24:+1318 25:+1045 26:+434).
+  Other filters (expiry, weekday, entry time, regime) have negative years -> not used (overfit risk).
+- 3-strategy combo 2023-10.., 1 lot each: PDH 3.18L DD-31.7k | PDH+MID 3.92L DD-21.9k | PDH+FC15 4.30L DD-28.3k | PDH+MID+FC15 5.04L DD-32.3k, months+ 28/39. FC & MID same day only 7 times.
