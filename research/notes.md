@@ -255,3 +255,5 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - close_loc (other session CSV): yesterday close in top/bottom 15% of its range -> 15m close beyond first-30min H/L (till 11:00) same side; SL max(range other side, close -/+0.5ATR); target 1.5R.
   File trades replicate on 1m (0 entry mismatch). Rebuild: 135tr PF1.45, 22(Sep-Dec):-231 23:+421 24:+507 25:+715 26:+803 (cost5). fc15 neighbours weak (2022-23 -) -> moderate.
   Rs (2022-09..): +0.94L DD-26k. NEW4+CloseLoc: 7.86L (vs 6.92L), DD same -53k, months+ 39/52.
+- VWAP Reclaim CE (other session): file 132 trades replicate on 1m, BUT rebuild from extra.py rule gives 407 signals (n4, until 14:30, 1R) PF0.87 all yrs -; file keeps 127 of them (+2428) and drops 280 (-3999) by a selection I can't reproduce. Legit "only when no other trade open" -> 248tr PF1.10, 2022 -. Not added.
+- NIFTY_v2_system_trades.csv: my 5 setups (833 identical trades) + VWAP CE; drops 210 of my trades worth Rs-91k with no rule I can find (not side/regime/overlap/month-loss). Need the v2 rules before trusting its higher total (Rs9.2L).
