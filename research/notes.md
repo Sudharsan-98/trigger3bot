@@ -244,3 +244,8 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - FC15 short filters (fc15_combo.py): gap down < -30 (25k pts) = 17tr PF0.52, loses 2022-24 -> SKIP. With skip: 117tr PF2.05 +31/tr, all yrs + (22:+216 23:+624 24:+1318 25:+1045 26:+434).
   Other filters (expiry, weekday, entry time, regime) have negative years -> not used (overfit risk).
 - 3-strategy combo 2023-10.., 1 lot each: PDH 3.18L DD-31.7k | PDH+MID 3.92L DD-21.9k | PDH+FC15 4.30L DD-28.3k | PDH+MID+FC15 5.04L DD-32.3k, months+ 28/39. FC & MID same day only 7 times.
+
+## "FINAL" from other session (PDF: Pivot Retest PE + Midday Breakout 15m) — final_csv_check.py, final_rebuild.py
+- Their trade CSV re-simulated on our 1m: entries match, exits match (their cost 2). Cost 5: Midday 22(Sep-Dec):-95 23:+437 24:+1260 25:+594 26:+1760; PivRetest all yrs +.
+- Independent rebuild from PDF rules (no look-ahead, 2022-09..): 486tr (435 same days, 372 same setup+time as file). cost5 PF1.57 all yrs + (22:+479 23:+179 24:+1476 25:+1048 26:+2425).
+  Midday alone PF1.69 all yrs +; PivRetest PF1.40, 2023 -301 (weaker in my build).
