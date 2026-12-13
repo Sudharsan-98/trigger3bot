@@ -284,3 +284,5 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
   Neighbours (10/20/30d, 1-3%): all cut DD (-32..-56k), profit 4.6-5.7L. Best 20d 1.5-2.5%. Mirror (no CE in down-trend) adds nothing.
 - Stop after first daily loss: worse (5.12L). No-move time exits (60-180m, 0.2-0.5R) on Piv/F15/VWAP/PDH: no real gain -> rejected.
 - 'Decay victims' (moved <30 pts, held >2h): 119 tr -Rs92k, but cutting them also cuts winners (4h+ holds = +Rs4.2L).
+- Predicting dead trades before entry (flat_predict.py, after rule 1): last-60min range < 0.15 ATR -> 37 tr -Rs24k (both periods -). Skip: 5.55L -> 5.80L, DD -32k -> -30k; 0.12-0.22 neighbours flat..+ -> small, optional. Mostly VWAP/Midday.
+  Day range so far / prev-day range / distance from open / ATR level: no clean monotonic edge (filters cut profit).
