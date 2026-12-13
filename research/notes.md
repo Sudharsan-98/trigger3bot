@@ -278,3 +278,9 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 ## BOT v2 BUILT (not live): v2_engine.py (6 setups + PDH filter + max-2) + bot_v2.py (live loop, Telegram) + .github/workflows/bot-v2.yml (manual only)
 - v2_engine over 2022-09..2026-12 = research final_system: 1042/1042 same trades, 0 point diffs (6 extra research trades = Sep-2022 warm-up days).
 - Fake-clock end-to-end test (research/bot_v2_sim.py) on real days: messages and trades match backtest. Trailing SL msg only every 25 pts.
+
+## MISTAKES ANALYSIS (mistakes.py, improve_tests.py, nomove_exit.py) — realistic option model A, expiry>=4d, CL 12:00 rule
+- PE trades in 20-day up-trend: 200 tr, win 34%, ~Rs0 total -> main drawdown source. Skip them: Rs5.55L (same), DD -62k -> -32k, 2023 -42k -> +2k.
+  Neighbours (10/20/30d, 1-3%): all cut DD (-32..-56k), profit 4.6-5.7L. Best 20d 1.5-2.5%. Mirror (no CE in down-trend) adds nothing.
+- Stop after first daily loss: worse (5.12L). No-move time exits (60-180m, 0.2-0.5R) on Piv/F15/VWAP/PDH: no real gain -> rejected.
+- 'Decay victims' (moved <30 pts, held >2h): 119 tr -Rs92k, but cutting them also cuts winners (4h+ holds = +Rs4.2L).

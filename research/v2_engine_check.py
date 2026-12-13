@@ -73,3 +73,10 @@ print("engine trades",len(OUT),"| research trades",len(ref),"| same",len(set(A)&
 d=[abs(A[k]['points']-float(B[k]['points'])) for k in set(A)&set(B)];print("points diff >0.5:",sum(x>0.5 for x in d))
 print("engine Rs",round(sum(x['rs'] for x in OUT)),"| research Rs",round(sum(float(r['rs']) for r in ref)))
 for k in sorted(set(A)^set(B))[:15]: print("diff",k, 'engine' if k in A else 'research')
+M=collections.defaultdict(float);N=collections.Counter()
+for x in OUT:
+    if x['date']>='2026': M[x['date'][:7]]+=x['rs'];N[x['date'][:7]]+=1
+print("2026:",' | '.join(f"{m[5:]}:{v:+.0f}({N[m]})" for m,v in sorted(M.items())),"| total",round(sum(M.values())))
+import json as _j
+dec=[dict(date=x['date'],setup=x['setup'],t_in=x['t_in'],t_out=x['t_out'],points=round(x['points'],1),lots=x['lots']) for x in OUT if x['date']>='2026-12']
+_j.dump(dec,open('/home/claude/dec_trades.json','w'))
