@@ -277,7 +277,7 @@ def demo(obj):
         while d.weekday() != 1:
             d += dt.timedelta(days=1)
         x = d
-        while x.isoformat() not in tdays and x > d - dt.timedelta(days=4) and x > (ref or d):
+        while x.isoformat() <= max(tdays) and x.isoformat() not in tdays and x > d - dt.timedelta(days=4) and x > (ref or d):
             x -= dt.timedelta(days=1)
         return x
     patches = dict(now=fnow, tg=ftg, today_bars_1m=fbars, opt_ltp=fltp, opt_price_at=fat, mark_run=lambda: None,
