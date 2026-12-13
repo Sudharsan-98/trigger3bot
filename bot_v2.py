@@ -1,4 +1,4 @@
-# NIFTY bot v2 (Setup Rules v6) -> Telegram. Does NOT place orders.
+# NIFTY bot v2 (Setup Rules v7) -> Telegram. Does NOT place orders.
 # 7 setups: PDH bot (pdh_engine.py) + 6 setups in v2_engine.py. Max 2 trades open at a time.
 # Every cycle the whole day is rebuilt from Angel candles (restart safe), then only new events are sent.
 import os, time, datetime as dt
@@ -9,7 +9,7 @@ import v2_engine as V
 HEAD = {"pdh": "📘 PDH BOT", "fc": "🟥 FIRST 15m PE", "cl": "🟨 CLOSE LOCATION", "piv": "🟪 PIVOT RETEST PE",
         "mid": "🟦 MIDDAY BREAKOUT", "vwap": "🟩 VWAP RECLAIM CE", "exp": "🟧 EXPIRY MOMENTUM"}
 WHY = {"TARGET": "Target hit 🎯", "SL": "SL hit ❌", "TRAIL": "Trailing SL hit 🔒", "TIME": "2 மணி நேரம் முடிஞ்சது",
-       "EOD": "Day end", "1h": "1 மணி நேரம் move இல்லை", "BE": "SL at entry (no loss)", "LOCK": "Locked profit 🔒"}
+       "EOD": "Day end", "12:00": "12:00 ஆகியும் +0.3R வரலை", "1h": "1 மணி நேரம் move இல்லை", "BE": "SL at entry (no loss)", "LOCK": "Locked profit 🔒"}
 PDH_WHY = {"TARGET": "TARGET", "SL": "SL", "BE": "SL", "LOCK": "TRAIL", "TIME": "1h", "EOD": "EOD"}
 TRAIL_STEP = 25            # send a trailing-SL message only when the SL moved >= 25 NIFTY points
 LOG = os.path.join("data", "v2_trades.csv")
@@ -58,7 +58,8 @@ def book(pdh_trades, b, upto, ctx, reg):
     items = []
     for t in pdh_trades:
         it = dict(id=f"pdh{t['em']}", key="pdh", side=t["side"], t_in=t["em"], lots=t.get("lots", 1) or 1, t_raw=t,
-                  entry=t["e"], sl=t["sl"], R=t["R"], tg=t["t2"], skip=V.pdh_skip(b, t),
+                  entry=t["e"], sl=t["sl"], R=t["R"], tg=t["t2"],
+                  skip=V.pdh_skip(b, t) or V.v7_skip(b, t["em"], t["side"], ctx["atr"], reg),
                   state="open" if t["open"] else "closed")
         if not t["open"]:
             it.update(t_out=t["xm"], why=PDH_WHY.get(t["why"], t["why"]), pts=t["pts"] / 2)
@@ -86,9 +87,12 @@ def book(pdh_trades, b, upto, ctx, reg):
 
 # ---------------- options + messages ----------------
 def option_for(it, day):
-    ref = day + dt.timedelta(days=1) if it["key"] == "exp" else day        # expiry setup: next-week option
-    k, typ, depth, dte = P.strike_for(it["entry"], it["side"], ref)
-    bo = P.find_option(k, typ, ref)
+    """v7: 1-strike ITM of the nearest expiry at least MIN_DTE calendar days away"""
+    exp = P.nearest_expiry(day + dt.timedelta(days=V.MIN_DTE))
+    dte = (exp - day).days if exp else 7
+    depth = P.itm_depth(dte); atm = round(it["entry"] / 50) * 50
+    k, typ = (atm - depth, "CE") if it["side"] > 0 else (atm + depth, "PE")
+    bo = P.find_option(k, typ, exp) if exp else None
     return (bo, k, typ, P.delta_for(depth, dte))
 
 def entry_msg(it, o, late):
@@ -144,7 +148,7 @@ def live(obj):
     if mins(now()) < 500:
         log("started before 8:20 - exit, the 9:05 run will handle today"); return
     if START == 0:
-        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups")
+        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v7")
     sent = set(); opts = {}; trail_sent = {}; pdh_trades = []; last3 = None; done_sum = False
     while True:
         try:
@@ -280,7 +284,7 @@ def demo(obj):
                    nearest_expiry=fexp, setup_days=lambda obj_: {d: b for d, b in hist3_all.items() if d < clk["t"].date().isoformat()})
     saved = {k: getattr(P, k) for k in patches}
     g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes", "save")}
-    real_tg(f"🧪 TEST - bot v2, {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
+    real_tg(f"🧪 TEST - bot v2 (Rules v7), {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
     try:
         for k, v in patches.items():
             setattr(P, k, v)

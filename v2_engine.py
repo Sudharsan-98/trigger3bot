@@ -1,4 +1,4 @@
-# v2 setups (NIFTY Setup Rules v6) - one day's logic, shared by the backtest and the live bot.
+# v2 setups (NIFTY Setup Rules v7) - one day's logic, shared by the backtest and the live bot.
 # Input: today's COMPLETED 1-min bars [(m, o, h, l, c)] (m = minute of day, 555 = 9:15) and a context dict built
 # only from earlier days. Nothing here looks at bars after "now".
 # Setups here: First 15m PE, Close Location, Pivot Retest PE, Midday Breakout, VWAP Reclaim CE, Expiry Momentum.
@@ -7,6 +7,9 @@ import collections
 
 COST = 5            # charges per trade in NIFTY points (only for reports)
 MAX_OPEN = 2        # at most 2 trades open at the same time
+MIN_DTE = 4         # buy the option of an expiry at least 4 calendar days away (v7)
+QUIET = 0.15        # v7: skip if the 60 min before entry moved less than 0.15 ATR
+CL_CHECK = (720, 0.3)   # v7: Close Location - at 12:00 exit if the trade is not at +0.3R
 NAMES = {"pdh": "PDH bot", "fc": "First 15m PE", "cl": "Close Location", "piv": "Pivot Retest",
          "mid": "Midday Breakout", "vwap": "VWAP Reclaim CE", "exp": "Expiry Momentum"}
 
@@ -163,6 +166,15 @@ def _vwap(f, atr):
             return dict(t=z[0] + 15, side=1, slf=lambda ent, v=lo6 - 0.05 * atr: v)
     return None
 
+def v7_skip(b, t_in, side, atr, reg):
+    """v7 rules for every setup (PDH bot too): no PE in a 20-day up-trend; skip a quiet market."""
+    if side < 0 and reg == "up":
+        return "20-நாள் trend UP - PE வேண்டாம்"
+    l60 = [x for x in b if x[0] < t_in][-60:]
+    if l60 and max(x[2] for x in l60) - min(x[3] for x in l60) < QUIET * atr:
+        return "கடைசி 1 மணி நேரம் market அமைதி (move இல்லை)"
+    return None
+
 def signals(b, upto, ctx, reg, pdh_raw_times=()):
     """All v2 signals known with bars completed before minute `upto`.
     Returns (signals, raw): signals = trades to take (after skip filters), raw = {setup: minute} of every raw signal
@@ -185,7 +197,7 @@ def signals(b, upto, ctx, reg, pdh_raw_times=()):
     # 3. Close Location
     s = _close_loc(f15, prev, atr)
     if s:
-        raw["cl"] = s["t"]; s.update(key="cl", exit=dict(k="target", r=1.5)); out.append(s)
+        raw["cl"] = s["t"]; s.update(key="cl", exit=dict(k="target", r=1.5, chk=CL_CHECK)); out.append(s)
     # 4/5. Pivot Retest PE / Midday Breakout - only the first of the two each day
     emas = ema_update(ctx["ema"], [z[4] for z in f15])
     piv = _pivot(f15, prev, atr); mid = _midday(f15, emas, atr)
@@ -223,6 +235,8 @@ def signals(b, upto, ctx, reg, pdh_raw_times=()):
         out.append(s)
     for s in out:
         s.setdefault("skip", None); s["lots"] = 1
+        if not s["skip"] and not s.get("silent"):
+            s["skip"] = v7_skip(b, s["t"], s["side"], atr, reg)
     return out, raw
 
 def pdh_skip(b, t):
@@ -263,6 +277,8 @@ def simulate(b, sig, last_px=None):
             nl = best - s * X["dist"]
             if (nl - csl) * s > 0:
                 csl = nl; moves.append((m, csl))
+        if X.get("chk") and m == X["chk"][0] and (c - ent) * s < X["chk"][1] * R:
+            return dict(state="closed", entry=ent, sl=sl, csl=csl, R=R, t_out=m, exit=c, why="12:00", moves=moves, tg=tg)
         if tex and m >= tex:
             return dict(state="closed", entry=ent, sl=sl, csl=csl, R=R, t_out=m, exit=o, why="TIME", moves=moves, tg=tg)
         if m >= eod:
