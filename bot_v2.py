@@ -35,8 +35,53 @@ def daily_closes(obj, cal_days=120):
     rows = P.get_candles(obj, "NSE", P.NIFTY_TOKEN, "ONE_DAY", (end - dt.timedelta(days=cal_days)).replace(hour=9, minute=15), end.replace(hour=15, minute=30), tries=10)
     return [(dt.datetime.fromisoformat(r[0]).astimezone(P.IST).date().isoformat(), float(r[4])) for r in rows]
 
+# Angel's candle API sometimes answers "exceeding access rate" even at 1 call/min (known Angel issue).
+# So: quick retries, and if candles still fail, build the missing 1-min candles from NIFTY LTP ticks.
+SAMPLE = True          # LTP sampling between loops (off in demo)
+TICKS = {}             # minute -> [o, h, l, c] from NIFTY LTP
+CACHE = []             # last good 1-min candles from Angel
+
+def nifty_ltp(obj):
+    try:
+        return float(obj.ltpData("NSE", P.NIFTY_SYM, P.NIFTY_TOKEN)["data"]["ltp"])
+    except Exception:
+        return None
+
+def add_tick(m, px):
+    k = TICKS.get(m)
+    if k is None:
+        TICKS[m] = [px, px, px, px]
+    else:
+        k[1] = max(k[1], px); k[2] = min(k[2], px); k[3] = px
+
+def wait_and_sample(obj, sec):
+    """sleep `sec` seconds; in live mode sample NIFTY LTP every ~5 s meanwhile"""
+    if not SAMPLE:
+        time.sleep(sec); return
+    end = time.time() + sec
+    while True:
+        left = end - time.time()
+        if left <= 0:
+            return
+        px = nifty_ltp(obj)
+        if px:
+            add_tick(mins(now()), px)
+        time.sleep(min(5, max(0.5, left)))
+
 def today_1m(obj):
-    return [(x["m"], x["o"], x["h"], x["l"], x["c"]) for x in P.today_bars_1m(obj)]
+    global CACHE
+    try:
+        bars = [(x["m"], x["o"], x["h"], x["l"], x["c"]) for x in P.today_bars_1m(obj, tries=3, wait=2)]
+        CACHE = bars
+        return bars
+    except RuntimeError as e:
+        cut = mins(now() - dt.timedelta(seconds=3))
+        last = CACHE[-1][0] if CACHE else 554
+        extra = [(m, *TICKS[m]) for m in sorted(TICKS) if last < m and m + 1 <= cut and 555 <= m <= 929]
+        if not CACHE and not extra:
+            raise
+        log(f"candles failed - LTP fallback: {len(CACHE)} Angel + {len(extra)} LTP candles")
+        return CACHE + extra
 
 def build_ctx(obj, today):
     h1 = history_1m(obj)
@@ -235,14 +280,12 @@ def live(obj):
             log(f"v2 {hhmm(upto)} | items " + ", ".join(f"{x['key']}:{x['state']}{'(skip)' if x['skip'] else ''}" for x in items))
         except Exception as e:
             msg = repr(e).lower(); log("ERROR " + repr(e)[:300])
-            if "access rate" in msg:
-                time.sleep(30)
-            elif any(w in msg for w in ("token", "session", "invalid", "unauthor")):
+            if any(w in msg for w in ("token", "session", "invalid", "unauthor")):
                 try:
                     obj = P.angel_login()
                 except Exception as e2:
                     log("relogin failed " + repr(e2)[:200])
-        t = now(); time.sleep(max(5, 60 - t.second + 3))        # once a minute, just after the 1-min candle closes
+        t = now(); wait_and_sample(obj, max(5, 60 - t.second + 3))   # once a minute, just after the 1-min candle closes
     if END >= 920:
         tg("Bot v2 OFF")
 
@@ -264,7 +307,7 @@ def demo(obj):
         if msg.startswith("✅ Bot v2 ON") or msg.startswith("Bot v2 OFF"):
             return
         real_tg(f"📅 {clk['t']:%d %b %H:%M}\n" + msg); real_sleep(1.2)
-    def fbars(obj_, token=None):
+    def fbars(obj_, token=None, **k):
         D = clk["t"].date().isoformat(); cut = mins(clk["t"])
         return [dict(m=x[0], o=x[1], h=x[2], l=x[3], c=x[4]) for x in h1_all[D] if x[0] + 1 <= cut]
     def fltp(obj_, r):
@@ -289,6 +332,7 @@ def demo(obj):
         for k, v in patches.items():
             setattr(P, k, v)
         g["now"], g["tg"] = fnow, ftg
+        g["SAMPLE"] = False
         g["save"] = lambda *a, **k: None          # demo trades never go into the real trade log
         g["history_1m"] = lambda obj_, cal_days=45: {d: b for d, b in h1_all.items() if d < clk["t"].date().isoformat()}
         g["daily_closes"] = lambda obj_, cal_days=120: [x for x in closes_all if x[0] < clk["t"].date().isoformat()]

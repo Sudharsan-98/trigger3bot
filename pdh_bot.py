@@ -84,7 +84,7 @@ def angel_login():
         time.sleep(20)
     raise RuntimeError(f"Angel login failed: {last}")
 
-def get_candles(obj, exch, token, interval, start, end, tries=5):
+def get_candles(obj, exch, token, interval, start, end, tries=5, wait=None):
     p = {"exchange": exch, "symboltoken": token, "interval": interval,
          "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
     last = None
@@ -97,7 +97,7 @@ def get_candles(obj, exch, token, interval, start, end, tries=5):
         except Exception as e:
             last = repr(e)[:200]
         log(f"candle retry {k + 1}: {last}")
-        time.sleep(min(60, 5 + 5 * k))
+        time.sleep(wait if wait is not None else min(60, 5 + 5 * k))
     raise RuntimeError(f"candle fetch failed: {last}")
 
 def to_bars(rows):
@@ -132,9 +132,9 @@ def today_bars(obj):
     cut = mins(t - dt.timedelta(seconds=3))
     return [x for x in b if x["m"] + 3 <= cut]                      # completed 3-min candles only
 
-def today_bars_1m(obj, token=NIFTY_TOKEN):
+def today_bars_1m(obj, token=NIFTY_TOKEN, tries=5, wait=None):
     t = now()
-    rows = get_candles(obj, "NSE", token, "ONE_MINUTE", t.replace(hour=9, minute=15), t)
+    rows = get_candles(obj, "NSE", token, "ONE_MINUTE", t.replace(hour=9, minute=15), t, tries=tries, wait=wait)
     days = {}
     for ts, o, h, l, c, *_ in rows:
         ts = dt.datetime.fromisoformat(ts).astimezone(IST)
