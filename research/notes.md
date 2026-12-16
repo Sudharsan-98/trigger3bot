@@ -286,3 +286,13 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - 'Decay victims' (moved <30 pts, held >2h): 119 tr -Rs92k, but cutting them also cuts winners (4h+ holds = +Rs4.2L).
 - Predicting dead trades before entry (flat_predict.py, after rule 1): last-60min range < 0.15 ATR -> 37 tr -Rs24k (both periods -). Skip: 5.55L -> 5.80L, DD -32k -> -30k; 0.12-0.22 neighbours flat..+ -> small, optional. Mostly VWAP/Midday.
   Day range so far / prev-day range / distance from open / ATR level: no clean monotonic edge (filters cut profit).
+
+## Dec-3 study (16 Dec; user: v7 rule 1 blocked Dec 3 PE winners) — realistic option model A, 1m 2022-09..2026-12
+- Dec 3: gap-up +0.43% after -223 day, failed at 25,820, filled gap 9:45, slid to 25,480. 20d trend still UP (+9.5%) -> rule 1 skipped PDH PE (+6.1k), FC15 PE (+1.3k), Pivot (-0.3k).
+- Rule-1 PE trades in Dec 2026 total +6.0k (Dec 1 -4.7k, Dec 3 +7.1k, Dec 10 +4.8k ...).
+- Rule-1 refinements (PE allowed if short-term falling): 3d +17k/DD-37k, 5d +50k/DD-41k, 10d -28k, EMA10 +14k/DD-33k -> neighbours disagree, not robust. KEEP rule 1.
+- gap_or_v7.py (gap >=G%, 15m OR break, both sides): all 15 variants negative (-4k..-245k). REJECTED.
+- gap_fill_go.py (gap filled -> trade toward fill): 54 variants, all negative except one +4k; only 2026 positive. REJECTED.
+- breakdown_cont.py (yesterday closed beyond day-before low/high -> OR break same side): 40 variants all negative. REJECTED.
+- Uptrend PE by setup: PDH +27k (all from 2024 +47k; 22/23/25 negative), FC15 +3k, Pivot -15k, Midday -11k, CL -3k, Exp +1k.
+  Allow PDH+FC15 PE in uptrend: 5.85L DD -41k 2023 -13k (vs 5.55L DD -32k). Not robust (one year). Not added.
