@@ -38,6 +38,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST: ${{ github.event.inputs.test }}
           DEMO_MONTHS: ${{ github.event.inputs.months }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python bot_v2.py
       - name: Save trade log to GitHub
         if: always()

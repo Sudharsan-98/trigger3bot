@@ -3,6 +3,7 @@
 # Every cycle the whole day is rebuilt from Angel candles (restart safe), then only new events are sent.
 import os, time, datetime as dt
 import pdh_bot as P
+import dash
 import pdh_engine as E
 import v2_engine as V
 
@@ -38,6 +39,7 @@ def daily_closes(obj, cal_days=120):
 # Angel's candle API sometimes answers "exceeding access rate" even at 1 call/min (known Angel issue).
 # So: quick retries, and if candles still fail, build the missing 1-min candles from NIFTY LTP ticks.
 SAMPLE = True          # LTP sampling between loops (off in demo)
+DASH = True            # write dashboard status each minute (off in demo)
 TICKS = {}             # minute -> [o, h, l, c] from NIFTY LTP
 CACHE = []             # last good 1-min candles from Angel
 
@@ -159,9 +161,12 @@ SHORT = {"pdh": "PDH", "fc": "First 15m", "cl": "Close Location", "piv": "Pivot"
 XWHY = {"TARGET": "🎯 Target", "SL": "❌ SL", "TRAIL": "🔒 Trailing SL", "BE": "Breakeven", "LOCK": "🔒 Profit lock",
         "TIME": "2 மணி நேரம் முடிஞ்சது", "EOD": "Day end", "12:00": "12:00 check (+0.3R வரலை)", "1h": "1 மணி நேரம் move இல்லை"}
 
-def _opt_line(it, o):
+def _opt_name(it, o):
     typ = "CE" if it["side"] > 0 else "PE"
-    name = f"NIFTY {o['exp']:%d%b} {o['k']} {typ}".upper() if o.get("exp") else f"NIFTY {o.get('k', '')} {typ}"
+    return f"NIFTY {o['exp']:%d%b} {o['k']} {typ}".upper() if o.get("exp") else f"NIFTY {o.get('k', '')} {typ}"
+
+def _opt_line(it, o):
+    name = _opt_name(it, o)
     return name + (f" | Entry {o['px']:.0f}" if o.get("px") else f" | NIFTY entry {it['entry']:.0f}")
 
 def _foot(it):
@@ -304,6 +309,11 @@ def live(obj):
                 if n_rs:
                     lines.append(f"மொத்தம்: {'+' if tot >= 0 else '-'}₹{abs(tot):,.0f}")
                 tg("\n".join(lines))
+            if DASH:
+                try:
+                    dash.push(dash.build(now(), b, items, opts, ctx, reg, P.LOT, _opt_name))
+                except Exception as e:
+                    log("dash error " + repr(e)[:150])
             log(f"v2 {hhmm(upto)} | items " + ", ".join(f"{x['key']}:{x['state']}{'(skip)' if x['skip'] else ''}" for x in items))
         except Exception as e:
             msg = repr(e).lower(); log("ERROR " + repr(e)[:300])
@@ -363,6 +373,7 @@ def demo(obj):
             setattr(P, k, v)
         g["now"], g["tg"] = fnow, ftg
         g["SAMPLE"] = False
+        g["DASH"] = False
         g["save"] = lambda *a, **k: None          # demo trades never go into the real trade log
         g["history_1m"] = lambda obj_, cal_days=45: {d: b for d, b in h1_all.items() if d < clk["t"].date().isoformat()}
         g["daily_closes"] = lambda obj_, cal_days=120: [x for x in closes_all if x[0] < clk["t"].date().isoformat()]

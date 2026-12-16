@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIFTY Bot Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;600&family=Noto+Sans+Tamil:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1433;--card:#121d45;--line:#22306a;--ink:#eef2ff;--mute:#9aa7d6;--up:#2ecc8f;--dn:#ff5a4f;--wait:#f7d046;--calm:#9aa7d6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text","Noto Sans Tamil",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:14px 14px 40px}
+h2{font:700 15px "Red Hat Display",sans-serif;color:var(--mute);margin:22px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+#top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+#px{font:800 34px/1.05 "Red Hat Display",sans-serif}
+#chg{font-weight:600}
+#upd{color:var(--mute);font-size:13px}
+#status{margin-top:12px;border-radius:16px;padding:20px 18px;color:#0b1433}
+#status b{display:block;font:800 26px/1.15 "Red Hat Display","Noto Sans Tamil",sans-serif}
+#status span{font-size:15px;font-weight:600}
+.s-wait{background:var(--wait)}.s-quiet{background:#c9d1f0}.s-open{background:var(--up)}.s-done{background:#7f8bbd}
+</style>
+<div id="top"><div><div id="px">—</div><div id="chg"></div></div><div id="upd">லோட் ஆகுது…</div></div>
+<div id="status" class="s-wait"><b id="msg">…</b><span id="nxt"></span></div>
+
+<style>
+.tr{margin-top:10px;border-left:6px solid var(--up)}
+.tr.pe{border-left-color:var(--dn)}
+.tr .o{font:800 18px "Red Hat Display",sans-serif}
+.tr .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.tr .g div{font-size:13px;color:var(--mute)}.tr .g b{display:block;font-size:18px;color:var(--ink)}
+.pos{color:var(--up)}.neg{color:var(--dn)}
+</style>
+<h2>Open trades</h2>
+<div id="open"><div class="card" style="color:var(--mute)">இப்போ open trade இல்லை</div></div>
+
+<style>
+.st{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line)}
+.st:last-child{border:0}.st .n{font-weight:600}.st .w{font-size:12px;color:var(--mute)}
+.st .t{font-size:13px;text-align:right;max-width:52vw}
+.k-open{color:var(--up);font-weight:600}.k-done{color:var(--ink)}.k-skip{color:var(--wait)}.k-na{color:#5f6aa0}.k-later,.k-wait{color:var(--mute)}
+</style>
+<h2>7 setups</h2>
+<div class="card" id="setups"></div>
+
+<style>
+#lv{position:relative;height:300px}
+.lv{position:absolute;left:0;right:0;border-top:1px dashed var(--line);font-size:12px;display:flex;justify-content:space-between;padding:0 4px}
+.lv span{transform:translateY(-55%);background:var(--card);padding:0 4px}
+.lv.r{color:#ff9d95}.lv.s{color:#7fe0b8}.lv.p{color:var(--wait)}
+.lv.now{border-top:2px solid var(--ink);color:var(--ink);font-weight:700;z-index:2}
+#info{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:14px;color:var(--mute);margin-top:10px}#info b{color:var(--ink)}
+</style>
+<h2>Levels (Support / Resistance)</h2>
+<div class="card"><div id="lv"></div><div id="info"></div></div>
+
+<style>
+.cl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.cl:last-child{border:0}.cl .m{color:var(--mute);font-size:12px}
+#tot{font:800 22px "Red Hat Display",sans-serif;margin-top:8px}
+</style>
+<h2>இன்னைக்கு முடிஞ்ச trades</h2>
+<div class="card"><div id="closed" style="color:var(--mute)">இன்னும் இல்லை</div><div id="tot"></div></div>
+<p style="color:#5f6aa0;font-size:12px;margin-top:18px">Bot ஒவ்வொரு நிமிஷமும் update பண்ணும். Page ஒவ்வொரு 75 விநாடிக்கும் தானா refresh ஆகும். Open trade-ல "இப்போ" விலை NIFTY-ல இருந்து கணக்கிட்ட தோராய விலை. Alerts Telegram-ல தான் வரும்.</p>
+</main>
+
+<script>
+{
+const URL='https://api.github.com/repos/Sudharsan-98/trigger3bot/contents/status.json?ref=dash-data';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f0=n=>n==null?'—':Number(n).toLocaleString('en-IN',{maximumFractionDigits:0});
+const f1=n=>n==null?'—':Number(n).toLocaleString('en-IN',{maximumFractionDigits:1});
+const rs=n=>n==null?'':(n>=0?'+':'−')+'₹'+Math.abs(n).toLocaleString('en-IN');
+const STATUS={wait:'s-wait',quiet:'s-quiet',open:'s-open',done:'s-done'};
+
+let last=null;
+function render(d){
+  last=d;
+  const N=d.nifty||{};
+  $('px').textContent=f1(N.last);
+  const up=(N.chg||0)>=0;
+  $('chg').innerHTML=`<span class="${up?'pos':'neg'}">${up?'▲':'▼'} ${f1(Math.abs(N.chg))} (${esc(N.chg_pct)}%)</span>`;
+  const age=(Date.now()-new Date(d.updated.replace(' ','T')+':00+05:30'))/60000;
+  $('upd').textContent=`${d.date} · ${d.updated.slice(11)} update`+(age>4?' · பழைய data':'');
+  $('status').className=STATUS[d.status]||'s-wait';
+  $('msg').textContent=({wait:'🟡 ',quiet:'⚪ ',open:'🟢 ',done:'🏁 '}[d.status]||'')+d.message;
+  $('nxt').textContent=d.status==='wait'&&d.next?'அடுத்த வாய்ப்பு: '+d.next:'';
+
+  $('open').innerHTML=(d.open||[]).length?d.open.map(t=>`
+    <div class="card tr ${t.side==='PE'?'pe':''}">
+      <div class="o">${esc(t.option)}${t.lots>1?' · '+t.lots+' lot':''}</div>
+      <div style="color:var(--mute);font-size:13px">${esc(t.icon)} ${esc(t.setup)} · ${esc(t.t_in)} entry</div>
+      <div class="g">
+        <div>Entry<b>${t.entry!=null?f1(t.entry):'NIFTY '+f0(t.nifty_entry)}</b></div>
+        <div>SL<b>${t.sl!=null?f1(t.sl):'NIFTY '+f0(t.nifty_sl)}</b></div>
+        <div>இப்போ<b class="${(t.rs??t.nifty_pts)>=0?'pos':'neg'}">${t.now!=null?'≈'+f1(t.now):(t.nifty_pts>=0?'+':'')+f0(t.nifty_pts)+' pts'}</b></div>
+      </div>
+      ${t.rs!=null?`<div style="margin-top:6px;font-weight:600" class="${t.rs>=0?'pos':'neg'}">${rs(t.rs)}</div>`:''}
+    </div>`).join(''):'<div class="card" style="color:var(--mute)">இப்போ open trade இல்லை</div>';
+
+  $('setups').innerHTML=(d.setups||[]).map(s=>`
+    <div class="st"><div>${esc(s.icon)}</div>
+      <div><div class="n">${esc(s.name)}</div><div class="w">${esc(s.window)}</div></div>
+      <div class="t k-${esc(s.state)}">${esc(s.text)}</div></div>`).join('');
+
+  const L=d.levels||{};
+  const pts=[['R3',L.r3,'r'],['R2',L.r2,'r'],['R1',L.r1,'r'],['PDH',L.pdh,'r'],['Pivot',L.pivot,'p'],['PDL',L.pdl,'s'],['S1',L.s1,'s'],['S2',L.s2,'s'],['S3',L.s3,'s']];
+  if(N.last!=null)pts.push(['NIFTY இப்போ',N.last,'now']);
+  // merge levels closer than 15 pts, then keep at least 24px between rows
+  const g=[];pts.filter(p=>p[1]!=null).sort((a,b)=>b[1]-a[1]).forEach(p=>{const q=g[g.length-1];
+    if(q&&q[1]-p[1]<15&&q[2]!=='now'&&p[2]!=='now'){q[0]+=' / '+p[0]}else g.push([...p])});
+  const hi=g[0][1],lo=g[g.length-1][1],H=Math.max(300,g.length*30);$('lv').style.height=H+'px';
+  let y=-99;const ys=g.map(p=>{y=Math.max(((hi-p[1])/(hi-lo||1))*(H-20)+10,y+24);return y});
+  const k=ys.length&&ys[ys.length-1]>H-10?(H-20)/(ys[ys.length-1]):1;
+  $('lv').innerHTML=g.map(([n,v,c],i)=>`<div class="lv ${c}" style="top:${ys[i]*k}px"><span>${esc(n)}</span><span>${f0(v)}</span></div>`).join('');
+  const I=d.info||{};
+  $('info').innerHTML=`<span>Trend <b>${esc(I.trend)}</b></span><span>ATR <b>${esc(I.atr)}</b></span><span>Expiry <b>${I.expiry?'ஆமா':'இல்லை'}</b></span><span>Day high <b>${f0(N.high)}</b></span><span>Day low <b>${f0(N.low)}</b></span><span>VWAP <b>${f0(N.vwap)}</b></span>`;
+
+  const C=d.closed||[];
+  $('closed').innerHTML=C.length?C.map(t=>`
+    <div class="cl"><div><b>${esc(t.option)}</b><div class="m">${esc(t.icon)} ${esc(t.setup)} · ${esc(t.t_in)}→${esc(t.t_out)} · ${esc(t.why)}</div></div>
+    <div class="${(t.rs??t.nifty_pts)>=0?'pos':'neg'}" style="font-weight:600">${t.rs!=null?rs(t.rs):(t.nifty_pts>=0?'+':'')+f0(t.nifty_pts)+' pts'}</div></div>`).join(''):'இன்னும் இல்லை';
+  $('tot').innerHTML=d.day_rs!=null?`இன்று: <span class="${d.day_rs>=0?'pos':'neg'}">${rs(d.day_rs)}</span>`:'';
+}
+
+async function load(){
+  try{
+    const r=await fetch(URL,{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});
+    if(!r.ok)throw new Error(r.status);
+    render(await r.json());
+  }catch(e){$('upd').textContent='Data கிடைக்கலை ('+e.message+') - கொஞ்ச நேரம் கழிச்சு தானா வரும்';}
+}
+load();setInterval(load,75000);
+addEventListener('resize',()=>last&&render(last));
+}
+</script>
+</body>
+</html>
