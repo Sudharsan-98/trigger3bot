@@ -222,9 +222,10 @@ def live(obj):
             for it in items:
                 iid = it["id"]
                 if it["skip"]:
-                    if ("s", iid) not in sent:
+                    # send once, after the entry candle opened (state no longer "pending"), so the price is known
+                    if ("s", iid) not in sent and it["state"] != "pending":
                         sent.add(("s", iid))
-                        if not it.get("silent") and it["t_in"] >= START and it["state"] != "pending":
+                        if not it.get("silent") and it["t_in"] >= START:
                             tg(skip_msg(it))
                     continue
                 o = opts.setdefault(iid, {})
