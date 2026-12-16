@@ -296,3 +296,7 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - breakdown_cont.py (yesterday closed beyond day-before low/high -> OR break same side): 40 variants all negative. REJECTED.
 - Uptrend PE by setup: PDH +27k (all from 2024 +47k; 22/23/25 negative), FC15 +3k, Pivot -15k, Midday -11k, CL -3k, Exp +1k.
   Allow PDH+FC15 PE in uptrend: 5.85L DD -41k 2023 -13k (vs 5.55L DD -32k). Not robust (one year). Not added.
+- 16 Dec: user — test window now 2024-01..today only (NIFTY regime changed after 2024).
+- level_reject.py (user idea: 26,000 concrete level): round 250/500/1000 and 20-day high/low rejection, PE and CE, 128 variants, 2024-26.
+  Best: round1000 PE near20 buf10 SL0.5ATR TG2R: 71tr, ~0 (24:-20k 25:-9k 26:+29k). All others negative. REJECTED.
+  Note: Dec 3 high was 25,820 (180 below 26,000); the 26,000 rejection was Nov 30-Dec 1.
