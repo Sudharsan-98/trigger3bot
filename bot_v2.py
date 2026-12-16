@@ -292,14 +292,17 @@ def live(obj):
 
 # ---------------- demo: this month's days replayed through live() with a fake clock ----------------
 def demo(obj):
-    """TEST: every trading day of this month is run through the real live() loop on Angel's 1-min history,
-    with option prices from that day. Same messages as live, each prefixed with date + time (real trade illa)."""
+    """TEST: every trading day of the demo months (env DEMO_MONTHS="2026-11,2026-12"; default last month + this month)
+    is run through the real live() loop on Angel's 1-min history, with option prices from that day.
+    Same messages as live, each prefixed with date + time (real trade illa)."""
     import types
-    h1_all = history_1m(obj, 45)
+    first = now().replace(day=1) - dt.timedelta(days=1)
+    months = [m.strip() for m in os.environ.get("DEMO_MONTHS", f"{first:%Y-%m},{now():%Y-%m}").split(",") if m.strip()]
+    h1_all = history_1m(obj, 110)
     hist3_all = P.setup_days(obj)
-    closes_all = daily_closes(obj)
-    month = now().strftime("%Y-%m")
-    days = [d for d in sorted(h1_all) if d.startswith(month)]
+    closes_all = daily_closes(obj, 200)
+    month = " + ".join(months)
+    days = [d for d in sorted(h1_all) if d[:7] in months]
     real_tg, real_now, real_sleep = P.tg, P.now, time.sleep
     clk = {}
     def fnow(): return clk["t"]
@@ -328,7 +331,7 @@ def demo(obj):
                    nearest_expiry=fexp, setup_days=lambda obj_: {d: b for d, b in hist3_all.items() if d < clk["t"].date().isoformat()})
     saved = {k: getattr(P, k) for k in patches}
     g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes", "save")}
-    real_tg(f"🧪 TEST - bot v2 (Rules v7), {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
+    real_tg(f"🧪 TEST - bot v2 (Rules v7.1), {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
     try:
         for k, v in patches.items():
             setattr(P, k, v)
