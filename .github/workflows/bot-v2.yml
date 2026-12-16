@@ -9,6 +9,10 @@ on:
         type: choice
         options: ['no', 'p1', 'p2', 'demo']
         default: 'demo'
+      months:
+        description: 'demo only: months like 2026-12 or 2026-11,2026-12 (empty = last month + this month)'
+        required: false
+        default: ''
 concurrency:
   group: v2-${{ github.event.inputs.test == 'p2' && 'p2' || github.event.inputs.test == 'demo' && github.run_id || 'p1' }}
   cancel-in-progress: false
@@ -33,6 +37,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TEST: ${{ github.event.inputs.test }}
+          DEMO_MONTHS: ${{ github.event.inputs.months }}
         run: python bot_v2.py
       - name: Save trade log to GitHub
         if: always()

@@ -10,7 +10,7 @@ HEAD = {"pdh": "📘 PDH BOT", "fc": "🟥 FIRST 15m PE", "cl": "🟨 CLOSE LOCA
         "mid": "🟦 MIDDAY BREAKOUT", "vwap": "🟩 VWAP RECLAIM CE", "exp": "🟧 EXPIRY MOMENTUM"}
 WHY = {"TARGET": "Target hit 🎯", "SL": "SL hit ❌", "TRAIL": "Trailing SL hit 🔒", "TIME": "2 மணி நேரம் முடிஞ்சது",
        "EOD": "Day end", "12:00": "12:00 ஆகியும் +0.3R வரலை", "1h": "1 மணி நேரம் move இல்லை", "BE": "SL at entry (no loss)", "LOCK": "Locked profit 🔒"}
-PDH_WHY = {"TARGET": "TARGET", "SL": "SL", "BE": "SL", "LOCK": "TRAIL", "TIME": "1h", "EOD": "EOD"}
+PDH_WHY = {"TARGET": "TARGET", "SL": "SL", "BE": "BE", "LOCK": "LOCK", "TIME": "1h", "EOD": "EOD"}
 TRAIL_STEP = 25            # send a trailing-SL message only when the SL moved >= 25 NIFTY points
 LOG = os.path.join("data", "v2_trades.csv")
 log, tg, now, mins, hhmm = P.log, P.tg, P.now, P.mins, P.hhmm
@@ -153,17 +153,44 @@ def entry_msg(it, o, late):
     lines.append(f"(NIFTY {it['entry']:.0f} | SL {it['sl']:.0f}" + (f" | Target {tgt_n:.0f})" if tgt_n else ")"))
     return "\n".join(lines)
 
-def sl_msg(it, o, new_sl, cur):
+# follow-up messages (SL move / exit): short. Line 1 = which option + entry premium, line 2 = what to do,
+# line 3 = setup name + date/time (user request 16 Dec: identify the position first, details last).
+SHORT = {"pdh": "PDH", "fc": "First 15m", "cl": "Close Location", "piv": "Pivot", "mid": "Midday", "vwap": "VWAP", "exp": "Expiry"}
+XWHY = {"TARGET": "🎯 Target", "SL": "❌ SL", "TRAIL": "🔒 Trailing SL", "BE": "Breakeven", "LOCK": "🔒 Profit lock",
+        "TIME": "2 மணி நேரம் முடிஞ்சது", "EOD": "Day end", "12:00": "12:00 check (+0.3R வரலை)", "1h": "1 மணி நேரம் move இல்லை"}
+
+def _opt_line(it, o):
+    typ = "CE" if it["side"] > 0 else "PE"
+    name = f"NIFTY {o['exp']:%d%b} {o['k']} {typ}".upper() if o.get("exp") else f"NIFTY {o.get('k', '')} {typ}"
+    return name + (f" | Entry {o['px']:.0f}" if o.get("px") else f" | NIFTY entry {it['entry']:.0f}")
+
+def _foot(it):
+    return f"{SHORT[it['key']]} · {now():%d %b %H:%M}"
+
+def _sl_px(it, o, nifty_sl):
     d = o.get("d", 0.7)
-    lv = f"₹{o['px'] + d * (new_sl - it['entry']) * it['side']:.0f}" if o.get("px") else f"NIFTY {new_sl:.0f}"
-    return f"{HEAD[it['key']]}\n🔒 SL-ஐ {lv}-க்கு மாத்துங்க (trailing)" + (f"\nNow ₹{cur:.0f}" if cur else "") + f" | NIFTY SL {new_sl:.0f}"
+    return f"{o['px'] + d * (nifty_sl - it['entry']) * it['side']:.0f}" if o.get("px") else f"NIFTY {nifty_sl:.0f}"
+
+def sl_msg(it, o, new_sl, cur, kind="trailing"):
+    return f"{_opt_line(it, o)}\n🔒 SL → {_sl_px(it, o, new_sl)} ({kind})\n{_foot(it)}"
+
+def be_msg(it, o):
+    lv = f"{o['px']:.0f}" if o.get("px") else f"NIFTY {it['entry']:.0f}"
+    return f"{_opt_line(it, o)}\n🔒 SL → {lv} (breakeven)\n{_foot(it)}"
+
+def lock_msg(it, o):
+    t = it["t_raw"]
+    return f"{_opt_line(it, o)}\n🔒 SL → {_sl_px(it, o, t['e'] + t['side'] * t['R'])} (profit lock)\n{_foot(it)}"
 
 def exit_msg(it, o, cur):
-    l1 = f"{HEAD[it['key']]}\n⏹ EXIT NOW - {WHY.get(it['why'], it['why'])}"
+    why = XWHY.get(it["why"], it["why"]); n = it["lots"]
     if cur and o.get("px"):
-        pl = (cur - o["px"]) * P.LOT * it["lots"]
-        return l1 + f"\n₹{o['px']:.0f} → ₹{cur:.0f} = {'+' if pl >= 0 else '-'}₹{abs(pl):,.0f} ({it['lots']} lot)"
-    return l1 + f"\nNIFTY {it.get('pts', 0):+.0f} points"
+        pl = (cur - o["px"]) * P.LOT * n
+        res = "₹0" if abs(pl) < 1 else f"{'+' if pl > 0 else '−'}₹{abs(pl):,.0f}" + (f" ({n} lot)" if n > 1 else "")
+        l2 = f"⏹ EXIT {cur:.0f} {why} | {res}"
+    else:
+        l2 = f"⏹ EXIT {why} | NIFTY {it.get('pts', 0):+.0f} pts"
+    return f"{_opt_line(it, o)}\n{l2}\n{_foot(it)}"
 
 def skip_msg(it):
     typ = "CE" if it["side"] > 0 else "PE"
@@ -193,7 +220,7 @@ def live(obj):
     if mins(now()) < 500:
         log("started before 8:20 - exit, the 9:05 run will handle today"); return
     if START == 0:
-        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v7")
+        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v7.1")
     sent = set(); opts = {}; trail_sent = {}; pdh_trades = []; last3 = None; done_sum = False
     while True:
         try:
@@ -241,12 +268,11 @@ def live(obj):
                         tg(entry_msg(it, o, late=it["t_in"] < m_now - 5))
                 if it["key"] == "pdh":
                     t = it["t_raw"]
-                    for tag, mm, fn in (("b", t["be_m"], P.be_msg), ("l", t["lock_m"], P.lock_msg)):
+                    for tag, mm, fn in (("b", t["be_m"], be_msg), ("l", t["lock_m"], lock_msg)):
                         if mm and (tag, iid) not in sent and (t["open"] or t["xm"] > mm):
                             sent.add((tag, iid))
                             if mm >= START:
-                                cur = P.opt_ltp(obj, o["r"]) if o.get("r") else None
-                                tg(fn(t, dict(px=o.get("px")), cur).replace("📘 PDH BOT", HEAD["pdh"]))
+                                tg(fn(it, o))
                 elif it.get("moves"):
                     new_sl = it["moves"][-1][1]; last = trail_sent.get(iid, it["sl"])
                     if abs(new_sl - last) >= TRAIL_STEP and it["state"] == "open":
@@ -297,7 +323,7 @@ def demo(obj):
     Same messages as live, each prefixed with date + time (real trade illa)."""
     import types
     first = now().replace(day=1) - dt.timedelta(days=1)
-    months = [m.strip() for m in os.environ.get("DEMO_MONTHS", f"{first:%Y-%m},{now():%Y-%m}").split(",") if m.strip()]
+    months = [m.strip() for m in (os.environ.get("DEMO_MONTHS") or f"{first:%Y-%m},{now():%Y-%m}").split(",") if m.strip()]
     h1_all = history_1m(obj, 110)
     hist3_all = P.setup_days(obj)
     closes_all = daily_closes(obj, 200)
@@ -310,7 +336,7 @@ def demo(obj):
     def ftg(msg):
         if msg.startswith("✅ Bot v2 ON") or msg.startswith("Bot v2 OFF"):
             return
-        real_tg(f"📅 {clk['t']:%d %b %H:%M}\n" + msg); real_sleep(1.2)
+        real_tg(msg if msg.startswith("NIFTY ") else f"📅 {clk['t']:%d %b %H:%M}\n" + msg); real_sleep(1.2)
     def fbars(obj_, token=None, **k):
         D = clk["t"].date().isoformat(); cut = mins(clk["t"])
         return [dict(m=x[0], o=x[1], h=x[2], l=x[3], c=x[4]) for x in h1_all[D] if x[0] + 1 <= cut]
