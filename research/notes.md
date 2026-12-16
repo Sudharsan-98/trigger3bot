@@ -303,3 +303,5 @@ Bot fetches 420 days of history at start (for the 12-month rule): ~40-50 s extra
 - exhaustion.py (16 Dec, 2024-26): rally PE = 20d return >= R%, yesterday red candle, 15m close below 9:15-9:30 OR low (9:30-13:00) -> PE next open, SL max(last two 15m highs)+3 cap 0.3 ATR, exit 15:12.
   R1..3.5 all + (r3: 31tr win58% +49k DD-9k, 24:+36k 25:+17k 26:-4k). R5+: negative. With v7 (max2): 5.43L -> 5.92L, DD -31k -> -28k.
   Stress: cost x2 +45k; ENTRY 1 MIN LATE +19k (fragile); last 720/840 similar. 2026 negative, 31 trades. CANDIDATE, NOT PASSED.
+- exhaustion2.py: R2 c15 delay1 -14k (breaks), c5 R3 +40k/+32k/+13k (delay 0/1/2), retest-limit R3 +41k (18tr). 2026 negative in every variant; R2 neighbour fails with delay.
+  Edge mostly 2024 and tiny samples (17-37 trades). REJECTED as bot setup (keep idea: PE allowed after rally + red day; revisit with more 2026-27 data).
