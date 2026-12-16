@@ -167,9 +167,8 @@ def _vwap(f, atr):
     return None
 
 def v7_skip(b, t_in, side, atr, reg):
-    """v7 rules for every setup (PDH bot too): no PE in a 20-day up-trend; skip a quiet market."""
-    if side < 0 and reg == "up":
-        return "20-நாள் trend UP - PE வேண்டாம்"
+    """v7 rules for every setup (PDH bot too): skip a quiet market."""
+    # rule 1 (no PE in 20-day up-trend) removed 16 Dec 2026: on 2024-26 it cut profit every year (+59k without it)
     l60 = [x for x in b if x[0] < t_in][-60:]
     if l60 and max(x[2] for x in l60) - min(x[3] for x in l60) < QUIET * atr:
         return "கடைசி 1 மணி நேரம் market அமைதி (move இல்லை)"
