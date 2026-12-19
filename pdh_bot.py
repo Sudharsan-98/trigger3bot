@@ -9,12 +9,13 @@ import fc_engine as FC
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 NIFTY_TOKEN, NIFTY_SYM = "99926000", "Nifty 50"
 LOT = 65
-# strike depth by calendar days to expiry (Tue expiry): Wed ITM 100, Thu ITM 150, Fri/Mon/Tue ITM 200
+# v8e+: strike depth by calendar days to the chosen expiry (Tue expiry, expiry >= 4 days away): delta ~0.75 kept steady,
+# and liquid (not too deep). Mon (8 days) 350, Tue/Wed (6-7) 300, Thu/Fri (4-5) 250 ITM.
 def itm_depth(dte):
-    return 100 if dte >= 6 else 150 if dte == 5 else 200
+    return 350 if dte >= 8 else 300 if dte >= 6 else 250
 # approx option move per 1 NIFTY point (only for the option SL / target price lines)
 def delta_for(depth, dte):
-    return 0.85 if dte <= 1 else {100: 0.65, 150: 0.7, 200: 0.75}.get(depth, 0.75)
+    return 0.85 if dte <= 1 else {250: 0.75, 300: 0.77, 350: 0.8}.get(depth, 0.77)
 HIST_DAYS = 420      # ~13 months of 3-min history: needed for the 12-month adaptive rule
 
 def env(k):

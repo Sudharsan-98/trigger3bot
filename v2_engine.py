@@ -3,10 +3,21 @@
 # only from earlier days. Nothing here looks at bars after "now".
 # Setups here: First 15m PE, Close Location, Pivot Retest PE, Midday Breakout, VWAP Reclaim CE, Expiry Momentum.
 # PDH bot stays in pdh_engine.py; its range-extreme filter + the portfolio rules are here too.
-import collections
+import collections, os
 
 COST = 5            # charges per trade in NIFTY points (only for reports)
-MAX_OPEN = 2        # at most 2 trades open at the same time
+MAX_OPEN = 1        # v8e: one trade at a time
+# ---- Rules v8e+ (19 Dec 2026; backtest 2023-Dec 2026, 400 ITM, Rs 300/trade: Rs 9.4L, DD -37k, worst day -10k) ----
+S4 = ("pdh", "fc", "vwap", "mid")          # these 4 setups get S4_LOTS lots, the rest 1 lot
+S4_LOTS = int(os.environ.get("S4_LOTS") or 1)   # backtest used 2; start 1 lot while capital is small
+LATE = 840                                 # no new entry at/after 14:00
+MAX_TRADES = 3                             # max 3 trades a day
+CAP_PTS = 100                              # option loss cap Rs 5,000 per lot ~ 100 NIFTY points -> SL never wider
+MONTH_STOP_PER_LOT = 6000                  # stop for the month at -Rs 6,000 x S4 lots (Rs 12k at 2 lots)
+# exit overlays on top of each setup's own exit (be = after +x ATR, back at entry -> exit; sl = max SL in ATR;
+# ts = (minutes, x ATR): not +x ATR after that long -> exit)
+OVL = {"pdh": dict(be=0.4, sl=0.3, ts=(90, 0.1)), "mid": dict(be=0.4), "fc": dict(ts=(90, 0.1))}
+
 MIN_DTE = 4         # buy the option of an expiry at least 4 calendar days away (v7)
 QUIET = 0.15        # v7: skip if the 60 min before entry moved less than 0.15 ATR
 CL_CHECK = (720, 0.3)   # v7: Close Location - at 12:00 exit if the trade is not at +0.3R
@@ -214,7 +225,7 @@ def signals(b, upto, ctx, reg, pdh_raw_times=()):
             elif o and entry_px > o:
                 s["skip"] = "price above day open"
         else:
-            s["exit"] = dict(k="time", hold=120, cap=915)
+            s["exit"] = dict(k="time", hold=120, cap=900)   # v8e: exit by 15:00
             if (s["side"] > 0 and gap < -0.002) or (s["side"] < 0 and gap > 0.002):
                 s["skip"] = "gap against the trade"
         out.append(s)
@@ -288,3 +299,42 @@ def take_or_skip(new_t, open_intervals):
     """max-2 rule: open_intervals = [(t_in, t_out or None)] of trades already taken today."""
     n = sum(1 for a, z in open_intervals if a <= new_t and (z is None or new_t < z))
     return n < MAX_OPEN
+
+
+# ---------------- Rules v8e+ : exit overlays + portfolio rules ----------------
+def sl_limit(key, atr):
+    """widest SL allowed (NIFTY points) for a setup"""
+    lim = CAP_PTS
+    o = OVL.get(key, {})
+    if o.get("sl"):
+        lim = min(lim, o["sl"] * atr)
+    return lim
+
+def overlay(b, it, atr):
+    """Replay the 1-min bars from the entry. Returns None, or (minute, exit_price, why) if a v8e exit rule fires BEFORE
+    the setup's own exit (it['t_out'], None while the trade is still open)."""
+    cfg = OVL.get(it["key"], {}); s = it["side"]; ent = it["entry"]; best = 0.0
+    lim = sl_limit(it["key"], atr); end = it.get("t_out")
+    for m, o, h, l, c in b:
+        if m < it["t_in"]:
+            continue
+        if end is not None and m >= end:
+            break
+        adv = (ent - l) if s > 0 else (h - ent); fav = (h - ent) if s > 0 else (ent - l)
+        if adv >= lim:
+            return m, ent - s * lim, "SL"
+        if cfg.get("be") and best >= cfg["be"] * atr and adv >= 0.02 * atr:
+            return m, ent - s * 0.02 * atr, "BE"
+        best = max(best, fav)
+        ts = cfg.get("ts")
+        if ts and m - it["t_in"] >= ts[0] and best < ts[1] * atr:
+            return m, c, "NOGO"
+    return None
+
+def model_pnl(pts, mins_held, lots):
+    """option Rs for a NIFTY move (400 ITM model of the backtest: delta 0.77, decay 0.04/min, Rs 300 costs)"""
+    return (pts * 0.77 - 0.04 * mins_held) * 65 * lots - 300
+
+def lots_for(key, after_loss=False):
+    n = S4_LOTS if key in S4 else 1
+    return 1 if after_loss else n

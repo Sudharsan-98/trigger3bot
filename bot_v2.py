@@ -1,5 +1,5 @@
 # NIFTY bot v2 (Setup Rules v7) -> Telegram. Does NOT place orders.
-# 7 setups: PDH bot (pdh_engine.py) + 6 setups in v2_engine.py. Max 2 trades open at a time.
+# 7 setups: PDH bot (pdh_engine.py) + 6 setups in v2_engine.py. Rules v8e+: one trade at a time, Day Stop, max 3/day, no entry after 14:00, monthly stop.
 # Every cycle the whole day is rebuilt from Angel candles (restart safe), then only new events are sent.
 import os, time, datetime as dt
 import pdh_bot as P
@@ -101,7 +101,7 @@ def build_ctx(obj, today):
 
 # ---------------- the day's book ----------------
 def book(pdh_trades, b, upto, ctx, reg):
-    """all of today's trades in time order with skips + max-2 rule applied"""
+    """all of today's trades in time order with skips + v8e portfolio rules applied"""
     items = []
     for t in pdh_trades:
         it = dict(id=f"pdh{t['em']}", key="pdh", side=t["side"], t_in=t["em"], lots=t.get("lots", 1) or 1, t_raw=t,
@@ -122,15 +122,55 @@ def book(pdh_trades, b, upto, ctx, reg):
         if r["state"] == "closed":
             it["pts"] = (r["exit"] - r["entry"]) * s["side"]
         items.append(it)
-    items.sort(key=lambda x: x["t_in"]); taken = []
+    # ---- Rules v8e+ ----
+    atr = ctx["atr"]
     for it in items:
         if it["skip"]:
             continue
-        if not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
-            it["skip"] = f"ஏற்கனவே {V.MAX_OPEN} trade open"
+        lim = V.sl_limit(it["key"], atr)                       # SL never wider than the v8e limit
+        if abs(it["entry"] - it["sl"]) > lim:
+            it["sl"] = it["entry"] - it["side"] * lim; it["R"] = lim
+        ov = V.overlay(b, it, atr)                             # v8e exit rules on the 1-min path
+        if ov:
+            m, px, why = ov
+            it.update(state="closed", t_out=m, exit=px, why=why, pts=(px - it["entry"]) * it["side"])
+    items.sort(key=lambda x: x["t_in"]); taken = []
+    day = ctx["D"]; mrs = month_rs(day)
+    for it in items:
+        if it["skip"]:
             continue
+        if it["t_in"] >= V.LATE:
+            it["skip"] = "14:00-க்கு மேல புது entry இல்ல"; continue
+        if len(taken) >= V.MAX_TRADES:
+            it["skip"] = f"இன்று {V.MAX_TRADES} trade முடிஞ்சது"; continue
+        if not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
+            it["skip"] = "ஏற்கனவே ஒரு trade open"; continue
+        closed = [x for x in taken if x.get("t_out") is not None and x["t_out"] <= it["t_in"]]
+        losses = [x for x in closed if V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], x["lots"]) < 0]
+        after = bool(losses)
+        if after and not (it["key"] == "pdh" and len(losses) == 1):
+            it["skip"] = "Day Stop - இன்று நஷ்டம் வந்துடுச்சு"; continue
+        stop = V.MONTH_STOP_PER_LOT * V.S4_LOTS
+        if mrs + sum(V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], x["lots"]) for x in closed) <= -stop:
+            it["skip"] = f"Monthly stop (−₹{stop:,})"; continue
+        it["lots"] = V.lots_for(it["key"], after)
         taken.append(it)
     return items
+
+def month_rs(day):
+    """realised Rs of the month before `day` from the trade log (rs_total, else the backtest model on nifty_points)"""
+    tot = 0.0
+    try:
+        import csv
+        for r in csv.DictReader(open(LOG, encoding="utf-8")):
+            if r["date"] < day and r["date"][:7] == day[:7]:
+                try:
+                    tot += float(r["rs_total"])
+                except Exception:
+                    tot += V.model_pnl(float(r["nifty_points"]), 60, int(r.get("lots") or 1))
+    except Exception:
+        pass
+    return tot
 
 # ---------------- options + messages ----------------
 def option_for(it, day):
@@ -153,12 +193,13 @@ def entry_msg(it, o, late):
         t_txt = "Trailing" if trail else (f"₹{px + d * abs(tgt_n - it['entry']):.0f}" if tgt_n else ("2 மணி நேரம்" if it["key"] == "mid" else "Day end"))
         lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * risk, 0):.0f}  |  Target: {t_txt}"]
     lines.append(f"(NIFTY {it['entry']:.0f} | SL {it['sl']:.0f}" + (f" | Target {tgt_n:.0f})" if tgt_n else ")"))
+    lines.append("👉 Ask price-ல LIMIT order. 2 நிமிஷத்துல fill ஆகலன்னா விட்டுடு (chase பண்ணாதே)")
     return "\n".join(lines)
 
 # follow-up messages (SL move / exit): short. Line 1 = which option + entry premium, line 2 = what to do,
 # line 3 = setup name + date/time (user request 16 Dec: identify the position first, details last).
 SHORT = {"pdh": "PDH", "fc": "First 15m", "cl": "Close Location", "piv": "Pivot", "mid": "Midday", "vwap": "VWAP", "exp": "Expiry"}
-XWHY = {"TARGET": "🎯 Target", "SL": "❌ SL", "TRAIL": "🔒 Trailing SL", "BE": "Breakeven", "LOCK": "🔒 Profit lock",
+XWHY = {"NOGO": "⏱ 90 நிமிஷம் ஆகியும் move இல்ல", "TARGET": "🎯 Target", "SL": "❌ SL", "TRAIL": "🔒 Trailing SL", "BE": "Breakeven", "LOCK": "🔒 Profit lock",
         "TIME": "2 மணி நேரம் முடிஞ்சது", "EOD": "Day end", "12:00": "12:00 check (+0.3R வரலை)", "1h": "1 மணி நேரம் move இல்லை"}
 
 def _opt_name(it, o):
@@ -225,7 +266,7 @@ def live(obj):
     if mins(now()) < 500:
         log("started before 8:20 - exit, the 9:05 run will handle today"); return
     if START == 0:
-        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v7.1")
+        tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v8e")
     sent = set(); opts = {}; trail_sent = {}; pdh_trades = []; last3 = None; done_sum = False
     while True:
         try:
@@ -304,8 +345,9 @@ def live(obj):
                     if o.get("px") and o.get("out"):
                         rs = (o["out"] - o["px"]) * P.LOT * x["lots"]; tot += rs; n_rs += 1
                         lines.append(f"{ic} {V.NAMES[x['key']]} {'+' if rs >= 0 else '-'}₹{abs(rs):,.0f}")
-                    else:
-                        lines.append(f"{ic} {V.NAMES[x['key']]} NIFTY {x.get('pts', 0):+.0f} pts")
+                    else:          # no option price: estimate Rs with the backtest model
+                        rs = V.model_pnl(x.get("pts", 0), (x.get("t_out") or x["t_in"]) - x["t_in"], x["lots"]); tot += rs; n_rs += 1
+                        lines.append(f"{ic} {V.NAMES[x['key']]} ≈{'+' if rs >= 0 else '-'}₹{abs(rs):,.0f}")
                 if n_rs:
                     lines.append(f"மொத்தம்: {'+' if tot >= 0 else '-'}₹{abs(tot):,.0f}")
                 tg("\n".join(lines))
@@ -367,7 +409,7 @@ def demo(obj):
                    nearest_expiry=fexp, setup_days=lambda obj_: {d: b for d, b in hist3_all.items() if d < clk["t"].date().isoformat()})
     saved = {k: getattr(P, k) for k in patches}
     g = globals(); saved_g = {k: g[k] for k in ("now", "tg", "history_1m", "daily_closes", "save")}
-    real_tg(f"🧪 TEST - bot v2 (Rules v7.1), {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
+    real_tg(f"🧪 TEST - bot v2 (Rules v8e), {month} ({len(days)} naal), live messages maadhiri (real trade illa)")
     try:
         for k, v in patches.items():
             setattr(P, k, v)
