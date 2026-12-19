@@ -140,19 +140,19 @@ def book(pdh_trades, b, upto, ctx, reg):
         if it["skip"]:
             continue
         if it["t_in"] >= V.LATE:
-            it["skip"] = "14:00-க்கு மேல புது entry இல்ல"; continue
+            it["skip"] = "14:00-க்கு மேல புது entry இல்ல"; it["silent"] = True; continue
         if len(taken) >= V.MAX_TRADES:
-            it["skip"] = f"இன்று {V.MAX_TRADES} trade முடிஞ்சது"; continue
+            it["skip"] = f"இன்று {V.MAX_TRADES} trade முடிஞ்சது"; it["silent"] = True; continue
         if not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
-            it["skip"] = "ஏற்கனவே ஒரு trade open"; continue
+            it["skip"] = "ஏற்கனவே ஒரு trade open"; it["silent"] = True; continue
         closed = [x for x in taken if x.get("t_out") is not None and x["t_out"] <= it["t_in"]]
         losses = [x for x in closed if V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], x["lots"]) < 0]
         after = bool(losses)
         if after and not (it["key"] == "pdh" and len(losses) == 1):
-            it["skip"] = "Day Stop - இன்று நஷ்டம் வந்துடுச்சு"; continue
+            it["skip"] = "Day Stop - இன்று நஷ்டம் வந்துடுச்சு"; it["silent"] = True; continue
         stop = V.MONTH_STOP_PER_LOT * V.S4_LOTS
         if mrs + sum(V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], x["lots"]) for x in closed) <= -stop:
-            it["skip"] = f"Monthly stop (−₹{stop:,})"; continue
+            it["skip"] = f"Monthly stop (−₹{stop:,})"; it["silent"] = True; continue
         it["lots"] = V.lots_for(it["key"], after)
         taken.append(it)
     return items
@@ -193,7 +193,6 @@ def entry_msg(it, o, late):
         t_txt = "Trailing" if trail else (f"₹{px + d * abs(tgt_n - it['entry']):.0f}" if tgt_n else ("2 மணி நேரம்" if it["key"] == "mid" else "Day end"))
         lines += [f"Price: ₹{px:.0f}", f"SL: ₹{max(px - d * risk, 0):.0f}  |  Target: {t_txt}"]
     lines.append(f"(NIFTY {it['entry']:.0f} | SL {it['sl']:.0f}" + (f" | Target {tgt_n:.0f})" if tgt_n else ")"))
-    lines.append("👉 Ask price-ல LIMIT order. 2 நிமிஷத்துல fill ஆகலன்னா விட்டுடு (chase பண்ணாதே)")
     return "\n".join(lines)
 
 # follow-up messages (SL move / exit): short. Line 1 = which option + entry premium, line 2 = what to do,
