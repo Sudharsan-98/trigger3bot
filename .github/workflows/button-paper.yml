@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'button = try the button now, day = full market day'
+        description: 'button = try the button, replay = one past day as a test, day = full market day'
         type: choice
-        options: ['button', 'day']
+        options: ['button', 'replay', 'day']
         default: 'button'
+      date:
+        description: 'replay only: 2026-12-22 (empty = today)'
+        required: false
+        default: ''
 concurrency:
   group: button-paper-${{ inputs.mode }}
   cancel-in-progress: false
@@ -28,6 +32,23 @@ jobs:
       - run: pip install -q pyotp requests
       - run: python button_bot.py
         env: { PART: button }
+  replay:
+    if: inputs.mode == 'replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q smartapi-python pyotp pandas requests logzero websocket-client
+      - run: python button_bot.py
+        env:
+          PART: replay
+          DAY: ${{ inputs.date }}
+          API_KEY: ${{ secrets.API_KEY }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          PIN: ${{ secrets.PIN }}
+          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
   morning:
     if: inputs.mode == 'day'
     runs-on: ubuntu-latest

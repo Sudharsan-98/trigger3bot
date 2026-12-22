@@ -8,7 +8,7 @@ import pdh_engine as E
 import v2_engine as V
 import bot_v2 as B
 
-PART = os.environ.get("PART", "p1")        # p1 = morning job, p2 = afternoon job, button = test the button only
+PART = os.environ.get("PART", "p1")        # p1 = morning job, p2 = afternoon job, button = test the button only, replay = one past day
 PRESS_SEC = 120                            # a button works for 2 minutes
 MAX_UP = 0.04                              # reject if the option is already > 4% above the signal price
 LATE_MIN = 3                               # after a restart: signals older than this get no button
@@ -142,9 +142,10 @@ def ltp(o):
     return P.opt_ltp(OBJ["o"], o["r"]) if o.get("r") else None
 
 # ---------------- the button ----------------
+TAG = [""]                                  # replay only: marks edited messages as TEST too
 def edit(t, extra):
     if t.get("mid"):
-        api("editMessageText", chat_id=P.TG_CHAT, message_id=t["mid"], text=t["text"] + "\n\n" + extra)
+        api("editMessageText", chat_id=P.TG_CHAT, message_id=t["mid"], text=TAG[0] + t["text"] + "\n\n" + extra)
 
 def press(cq, price=ltp, clock=time.time):
     """one button press. Exactly one of taken / no / expired can ever be set for a signal."""
@@ -362,6 +363,44 @@ def button_test():
     poll()                                           # confirm the last update to Telegram
     log("result: " + t["st"])
 
+def replay():
+    """TEST: one finished day, minute by minute, through the same code as live(), with Angel's real 1-min candles and real option prices.
+    Only the clock is changed. A button waits 60 real seconds."""
+    global PRESS_SEC
+    PRESS_SEC = 60
+    D = os.environ.get("DAY", "").strip() or P.now().date().isoformat(); d0 = dt.date.fromisoformat(D); clk = [555]
+    fake = lambda: dt.datetime(d0.year, d0.month, d0.day, clk[0] // 60, clk[0] % 60, 5, tzinfo=P.IST)
+    obj = OBJ["o"] = P.angel_login()
+    P.now = B.now = fake; month = D[:7]
+    clk[0] = 930; full = [(x["m"], x["o"], x["h"], x["l"], x["c"]) for x in P.today_bars_1m(obj, tries=10)]; clk[0] = 552
+    if len(full) < 300:
+        say(f"🧪 {D}: market data இல்ல ({len(full)} நிமிஷம்)"); return
+    P.opt_ltp = lambda o, r: P.opt_price_on(o, r, D, clk[0])
+    ne = P.nearest_expiry                          # the list of contracts drops a finished expiry: weekly expiry = Tuesday
+    P.nearest_expiry = lambda ref=None, name="NIFTY": d0 if (ref or d0) == d0 and d0.weekday() == 1 else ne(ref, name)
+    load_state(D); S["tr"] = {}
+    hist = P.setup_days(obj); hist.pop(D, None); P.load_scrips()
+    regime_pdh = E.regime_on(hist, sorted(hist), month); ctx, reg = B.build_ctx(obj, D)
+    rows = daily_rows(obj, D); DAILY.clear(); DAILY.update(daily_facts(rows))
+    log(f"replay {D}: {len(full)} candles, {len(hist)} old days, daily rows {len(rows)} last {rows[-1][0] if rows else None}, facts {DAILY}")
+    head = f"🧪 TEST - {d0:%d %b} market (பழசு, நிஜ trade இல்ல)\n"; say0 = say; TAG[0] = head
+    globals()["say"] = lambda text, buttons=None: say0(head + f"🕐 {P.hhmm(clk[0])}\n" + text, buttons)
+    say(f"{D} market-ஐ ஓட்டுறேன். Button வந்தா 60 வினாடிக்குள்ள அழுத்துங்க.")
+    last3, pdh = None, []
+    for m in range(556, P2_END + 1):
+        clk[0] = m
+        last3, pdh = step([x for x in full if x[0] < m], hist, D, month, regime_pdh, ctx, reg, last3, pdh, d0, m)
+        while any(t["st"] == "wait" for t in S["tr"].values()):
+            for u in poll() or []:
+                S["offset"] = u["update_id"] + 1
+                if u.get("callback_query"):
+                    press(u["callback_query"])
+            expire()
+    lines = [summary()]
+    for t in S["tr"].values():
+        o = t["o"]; lines.append(f"• {V.NAMES[t['key']]} {o['k']} {'CE' if t['side'] > 0 else 'PE'}: ₹{o.get('px') or 0:.0f} → ₹{t.get('out') or 0:.0f} ({'எடுத்தீங்க' if t['st'] == 'taken' else 'எடுக்கல'})")
+    say("\n".join(lines))
+
 def tell_chat_id():
     """TELEGRAM_CHAT_ID not set yet: replies to the last person who wrote to the new bot with their id (never logged)"""
     r = requests.post(f"https://api.telegram.org/bot{P.TG_TOKEN}/getUpdates", json={"timeout": 60}, timeout=80).json()
@@ -379,4 +418,4 @@ if __name__ == "__main__":
         if PART == "button":
             tell_chat_id(); sys.exit(0)
         raise SystemExit("TELEGRAM_CHAT_ID missing")
-    button_test() if PART == "button" else live()
+    {"button": button_test, "replay": replay}.get(PART, live)()
