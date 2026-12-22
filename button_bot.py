@@ -394,6 +394,7 @@ def button_test():
         expire()
     poll()                                           # confirm the last update to Telegram
     log("result: " + t["st"])
+    api("sendMessage", chat_id=P.TG_CHAT, text=f"Dhan Cloud-ல TELEGRAM_CHAT_ID-க்கு இந்த number போடுங்க:\n{P.TG_CHAT}")       # not logged
 
 def replay():
     """TEST: one finished day, minute by minute, through the same code as live(), with Angel's real 1-min candles and real option prices.
