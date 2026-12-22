@@ -1,0 +1,88 @@
+name: button-paper
+# PAPER only. Start 9:05 IST on market days (cron-job.org, same as bot-v2), mode = day.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'button = try the button now, day = full market day'
+        type: choice
+        options: ['button', 'day']
+        default: 'button'
+concurrency:
+  group: button-paper-${{ inputs.mode }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+env:
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+jobs:
+  button:
+    if: inputs.mode == 'button'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q pyotp requests
+      - run: python button_bot.py
+        env: { PART: button }
+  morning:
+    if: inputs.mode == 'day'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q smartapi-python pyotp pandas requests logzero websocket-client
+      - run: python button_bot.py
+        env:
+          PART: p1
+          API_KEY: ${{ secrets.API_KEY }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          PIN: ${{ secrets.PIN }}
+          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: state
+          path: |
+            data/state.json
+            data/btn_*
+          if-no-files-found: ignore
+          retention-days: 3
+  afternoon:
+    needs: morning
+    if: always() && inputs.mode == 'day' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q smartapi-python pyotp pandas requests logzero websocket-client
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: state, path: data/ }
+      - run: python button_bot.py
+        env:
+          PART: p2
+          API_KEY: ${{ secrets.API_KEY }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          PIN: ${{ secrets.PIN }}
+          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+      - name: Save paper log
+        if: always()
+        run: |
+          if ls data/btn_* >/dev/null 2>&1; then
+            git config user.name "button-bot"
+            git config user.email "button-bot@users.noreply.github.com"
+            git add data/btn_*
+            git commit -m "paper $(date +%F)" || exit 0
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main && git push origin HEAD:main && exit 0
+              git rebase --abort 2>/dev/null; sleep 5
+            done
+          fi
