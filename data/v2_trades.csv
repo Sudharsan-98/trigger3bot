@@ -1,2 +1,4 @@
 date,setup,type,option,entry_time,nifty_entry,nifty_sl,exit_time,exit_reason,nifty_points,option_buy,option_sell,rs_total,lots
 2026-12-21,Midday Breakout,PE,NIFTY29DEC2625900PE,13:00,25549.6,25649.6,15:00,TIME,-1.8,377.25,351.8,-1654,1
+2026-12-22,PDH bot,PE,NIFTY29DEC2625700PE,11:39,25394.8,25437.0,12:42,TARGET,+126.7,323.6,431.35,7004,1
+2026-12-22,Expiry Momentum,PE,NIFTY29DEC2625600PE,13:00,25283.5,25340.5,13:32,SL,-57.0,333.95,283.4,-3286,1
