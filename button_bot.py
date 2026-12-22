@@ -1,5 +1,5 @@
-# NIFTY button bot - PAPER MODE. Final strategy = the 7 setups of bot v2 + 4 changes.
-# Entry message -> Telegram buttons -> press = PAPER order (option LTP noted). This file has NO code that places a real order.
+# NIFTY button bot. PAPER unless DHAN_LIVE=YES (never set on GitHub). Final strategy = the 7 setups of bot v2 + 4 changes.
+# Entry message -> Telegram buttons -> press = PAPER order (option LTP noted). Real orders: only through dhan_exec.py, only with DHAN_LIVE=YES.
 # The bot v2 files beside this one are unmodified copies; the 4 changes are applied here, in memory only.
 import os, sys, json, time, threading, datetime as dt
 import requests
@@ -7,6 +7,7 @@ import pdh_bot as P
 import pdh_engine as E
 import v2_engine as V
 import bot_v2 as B
+import dhan_exec as X
 
 PART = os.environ.get("PART", "p1")        # p1 = morning job, p2 = afternoon job, button = test the button only, replay = one past day
 PRESS_SEC = 120                            # a button works for 2 minutes
@@ -19,7 +20,8 @@ B.LOG = os.path.join("data", "btn_signals.csv")
 log = P.log
 
 # ---------------- final strategy: 4 changes on top of bot v2 ----------------
-V.MAX_OPEN = 2                                                              # 1. two trades may be open together
+REAL = X.LIVE                                                               # True only on Dhan Cloud with DHAN_LIVE=YES
+V.MAX_OPEN = int(os.environ.get("MAX_OPEN") or 2)                           # 1. two trades may be open together (Dhan: 1, capital)
 _cl0, _sig0, _sim0 = V._close_loc, V.signals, V.simulate
 V._close_loc = lambda f, prev, atr: None if prev[0] - prev[1] > 1.2 * atr else _cl0(f, prev, atr)   # 2.
 DAILY = {}                                                                  # facts of earlier days for change 4
@@ -176,6 +178,19 @@ def press(cq, price=ltp, clock=time.time):
             answer(f"விலை ₹{ref:.0f} → ₹{px:.0f} ஏறிடுச்சு. இறங்கினா 2 நிமிஷத்துக்குள்ள மறுபடி அழுத்தலாம்"); return
         if t.get("sl_px") and px <= t["sl_px"]:
             answer(f"விலை ₹{px:.0f}, SL-ஐ தொட்டுடுச்சு. எடுக்க வேண்டாம்"); return
+        if REAL and t.get("real"):
+            if any(z["st"] in ("taken", "unsure", "sending") and not z["closed"] for z in S["tr"].values()):
+                answer("ஒரு trade ஏற்கனவே open. அது முடிஞ்சதும் தான் அடுத்தது"); return
+            t["st"] = "sending"; save_state(); answer("Dhan-க்கு அனுப்புறேன்…", False)       # set BEFORE sending: a restart can never send twice
+            lim = px * 1.01; tgt = max(t.get("tg_px") or 0, lim * 1.05) if t.get("tg_px") else lim * 2
+            t["tag"] = f"btn{S['day'][5:].replace('-', '')}{iid}"[:25]
+            r = X.buy(t["o"]["r"]["token"], P.LOT, lim, min(t["sl_px"], px * 0.97), tgt, t["tag"]); t["filled"] = time.time()
+            t["oid"] = r["oid"]
+            if not r["ok"]:
+                t["st"] = "unsure" if r["unsure"] else "rejected"; save_state()
+                edit(t, f"⚠️ DHAN: order நிலை தெரியல ({r['why']}). Dhan app → Orders பாருங்க" if r["unsure"] else f"❌ DHAN: order ஆகல\nகாரணம்: {r['why']}"); return
+            t.update(st="taken", fill=r["px"], fill_at=f"{P.now():%H:%M:%S}"); save_state()
+            edit(t, f"✅ DHAN ORDER ஆச்சு\nEntry ₹{r['px']:.2f} | SL ₹{t['sl_px']:.0f} | Target " + (f"₹{t['tg_px']:.0f}" if t.get("tg_px") else "bot சொல்லும்") + f"\nOrder no: {r['oid']}"); return
         t.update(st="taken", fill=px, fill_at=f"{P.now():%H:%M:%S}"); save_state()
     answer("PAPER order ✅", False)
     tgt = f"₹{t['tg_px']:.0f}" if t.get("tg_px") else "bot சொல்லும்"
@@ -212,7 +227,7 @@ def new_signal(it, day, m_now):
     o = dict(k=k, d=d)
     if bo:
         o.update(r={x: bo[1][x] for x in ("symbol", "token")}, exp=bo[0]); o["px"] = ltp(o)
-    t = dict(o=o, st="late", ts=0, key=it["key"], side=it["side"], closed=False)
+    t = dict(o=o, st="late", ts=0, key=it["key"], side=it["side"], closed=False, real=REAL)
     if o.get("px"):
         t["sl_px"] = max(o["px"] - d * abs(it["entry"] - it["sl"]), 1)
         if it.get("tg") and it["key"] not in ("piv", "vwap"):
@@ -220,29 +235,46 @@ def new_signal(it, day, m_now):
     with LOCK:
         S["tr"][it["id"]] = t
         if it["t_in"] >= m_now - LATE_MIN and it["state"] != "closed" and o.get("px"):
-            t["text"] = "📝 PAPER\n" + B.entry_msg(it, o, False)
+            t["text"] = ("💰 REAL\n" if REAL else "📝 PAPER\n") + B.entry_msg(it, o, False)
             t["ts"] = time.time(); t["st"] = "wait"; tag = f"|{S['day']}|{it['id']}"
             t["mid"] = say(t["text"], [[{"text": "✅ ENTRY எடு", "callback_data": "Y" + tag}, {"text": "❌ வேண்டாம்", "callback_data": "N" + tag}]])
         else:
             log(f"no button for {it['id']}: late or no option price")
         save_state()
 
+def sl_to(t, px):
+    if REAL and t.get("oid"):
+        e = X.move_sl(t["oid"], px)
+        if e:
+            say(f"⚠️ DHAN-ல SL மாத்த முடியல ({e}). Dhan app-ல SL-ஐ ₹{px:.0f}-க்கு மாத்துங்க")
+
 def follow(it, t):
     """SL moves and the exit. Messages only for the trades you pressed; the others are only logged."""
     o = t["o"]; mine = t["st"] == "taken"
+    if REAL and mine and t.get("oid") and it["state"] != "closed" and time.time() - t.get("filled", 0) > 45:
+        q, e = X.held(o["r"]["token"])
+        if q == 0:                                   # Dhan's own SL / target leg finished it
+            cur = ltp(o); t["closed"] = True; t["out"] = cur; save_state()
+            say(f"{B._opt_line(it, dict(o, px=t['fill']))}\n⏹ DHAN-ல trade மூடியாச்சு (SL / target). விலை Dhan app-ல பாருங்க"); return
     if it["key"] == "pdh":
         r = it["t_raw"]
         for tag, mm, fn in (("be", r["be_m"], B.be_msg), ("lk", r["lock_m"], B.lock_msg)):
             if mm and not t.get(tag) and (r["open"] or r["xm"] > mm):
                 t[tag] = True
-                if mine: say(fn(it, o))
+                if mine:
+                    sl_to(t, o["px"] if tag == "be" else o["px"] + o["d"] * r["R"]); say(fn(it, o))
     elif it.get("moves") and it["state"] == "open":
         sl = it["moves"][-1][1]
         if abs(sl - t.get("last_sl", it["sl"])) >= B.TRAIL_STEP:
             t["last_sl"] = sl
-            if mine: say(B.sl_msg(it, o, sl, None))
+            if mine:
+                sl_to(t, o["px"] + o["d"] * (sl - it["entry"]) * it["side"]); say(B.sl_msg(it, o, sl, None))
     if it["state"] == "closed":
         cur = ltp(o)
+        if REAL and t["st"] in ("taken", "unsure", "sending"):
+            done, txt = X.sell_all(t.get("oid"), o["r"]["token"], P.LOT, cur or t.get("fill") or o["px"], "x" + t["tag"][:24], t["tag"])
+            if not done:                             # stays open here: tried again next minute
+                say(f"🚨 DHAN-ல விற்க முடியல ({txt}). உடனே Dhan app-ல நீங்களே EXIT பண்ணுங்க"); return
         with LOCK:                                   # a press and an exit can never cross
             t["closed"] = True; t["out"] = cur; mine = t["st"] == "taken"
             if t["st"] == "wait":
@@ -265,7 +297,7 @@ def rs_txt(x):
 def summary():
     a = [(t["out"] - t["o"]["px"]) * P.LOT - 300 for t in S["tr"].values() if t.get("out") and t["o"].get("px")]
     m = [(t["out"] - t["fill"]) * P.LOT - 300 for t in S["tr"].values() if t["st"] == "taken" and t.get("out")]
-    return f"📊 PAPER இன்று (₹300 செலவு கழிச்சு)\nநீங்க எடுத்தது: {len(m)} | {rs_txt(sum(m))}\nஎல்லா signal: {len(a)} | {rs_txt(sum(a))}"
+    return f"📊 {'REAL' if REAL else 'PAPER'} இன்று (₹300 செலவு கழிச்சு)\nநீங்க எடுத்தது: {len(m)} | {rs_txt(sum(m))}\nஎல்லா signal: {len(a)} | {rs_txt(sum(a))}"
 
 def daily_rows(obj, today):
     end = P.now()
@@ -288,10 +320,10 @@ def sleep_until(m):
         time.sleep(10)
 
 def live():
-    END = P1_END if PART == "p1" else P2_END
+    END = P1_END if PART == "p1" else P2_END         # cloud = the whole day in one run (Dhan Cloud)
     if P.mins(P.now()) >= END or P.now().weekday() > 4 and not os.environ.get("ANYDAY"):
         log("nothing to do now"); return
-    if PART == "p1":
+    if PART in ("p1", "cloud"):
         sleep_until(552)                             # 9:12: the live bot v2 loads its history at 9:05 - stay out of its way
     obj = OBJ["o"] = P.angel_login()
     today = P.now().date().isoformat(); day = P.now().date(); month = today[:7]
@@ -301,8 +333,8 @@ def live():
     ctx, reg = B.build_ctx(obj, today)
     DAILY.clear(); DAILY.update(daily_facts(daily_rows(obj, today)))
     th = threading.Thread(target=listener, daemon=True); th.start()
-    if PART == "p1":
-        say(f"✅ Button bot ON ({day:%d %b}) - PAPER, நிஜ order போகாது")
+    if PART in ("p1", "cloud"):
+        say(f"✅ Button bot ON ({day:%d %b}) - " + ("REAL, button அழுத்தினா Dhan-ல order போகும்" if REAL else "PAPER, நிஜ order போகாது"))
     pdh, last3 = [], None
     try:
         while P.mins(P.now()) < END:
@@ -322,7 +354,7 @@ def live():
             t = P.now(); time.sleep(max(3, (72 - t.second) % 60 or 60))     # at :12 - bot v2 reads at :03
         while any(t["st"] == "wait" for t in S["tr"].values()):             # let an open button finish before the job change
             time.sleep(2)
-        if PART == "p2":
+        if PART in ("p2", "cloud"):
             say(summary())
     finally:
         STOP.set(); th.join(25); save_state()
@@ -401,6 +433,41 @@ def replay():
         o = t["o"]; lines.append(f"• {V.NAMES[t['key']]} {o['k']} {'CE' if t['side'] > 0 else 'PE'}: ₹{o.get('px') or 0:.0f} → ₹{t.get('out') or 0:.0f} ({'எடுத்தீங்க' if t['st'] == 'taken' else 'எடுக்கல'})")
     say("\n".join(lines))
 
+def dhan_test():
+    """Dhan Cloud: does a press really reach Dhan? One lot at a price that will not fill (₹0.50 = ₹33 at the very most), then cancelled."""
+    load_state(P.now().date().isoformat()); bal, e = X.balance()
+    if e:
+        say(f"❌ Dhan connect ஆகல: {e}"); return
+    k = int(os.environ.get("TEST_STRIKE") or 26000); c = X.contract(k, "CE", P.now().date() + dt.timedelta(days=4))
+    if not c:
+        say("❌ Dhan list-ல contract இல்ல"); return
+    sec, lot, exp = c; iid = f"dt{int(time.time())}"; tag = f"|{S['day']}|{iid}"
+    t = dict(o=dict(px=0.5), st="wait", ts=time.time(), key="test", side=1, closed=False,
+             text=f"🧪 DHAN TEST\n✅ Dhan connect ஆச்சு. Balance ₹{bal:,.0f}\nNIFTY {exp:%d%b} {k} CE, {lot} qty, ₹0.50\nஇந்த விலைக்கு trade ஆகாது. அழுத்தினா Dhan-க்கு உண்மையான order போகும், 20 வினாடில நானே cancel பண்ணுவேன்.")
+    S["tr"][iid] = t
+    t["mid"] = say(t["text"], [[{"text": "✅ TEST ORDER அனுப்பு", "callback_data": "Y" + tag}, {"text": "❌ வேண்டாம்", "callback_data": "N" + tag}]])
+    act = None
+    while t["st"] == "wait" and not act:
+        for u in poll() or []:
+            S["offset"] = u["update_id"] + 1; q = u.get("callback_query")
+            if q and q.get("data", "")[1:] == tag and str(q["from"]["id"]) == str(P.TG_CHAT):
+                act = q["data"][0]; api("answerCallbackQuery", callback_query_id=q["id"], text="சரி")
+        if not act: expire()
+    poll()
+    if act != "Y":
+        if act: edit(t, "❌ விட்டாச்சு")
+        return
+    if not X.LIVE:
+        edit(t, "DHAN_LIVE = YES இல்ல, அதனால order அனுப்பல"); return
+    r = X.buy(sec, lot, 0.5, 0.1, 5.0, iid, wait=20)
+    if r["ok"]:
+        edit(t, f"⚠️ trade ஆயிடுச்சு ₹{r['px']}. Dhan app-ல EXIT பண்ணுங்க. Order no: {r['oid']}")
+    elif r["oid"] and "cancel" in r["why"]:
+        edit(t, f"✅ வெற்றி: button → Dhan வேலை செய்யுது\nOrder no: {r['oid']}\nDhan app → Orders-ல CANCELLED-னு இருக்கும்")
+    else:
+        edit(t, f"Dhan பதில்: {r['why']}\n(button Dhan வரைக்கும் போச்சு, Dhan order-ஐ ஏத்துக்கல)" if not r["unsure"] else f"⚠️ நிலை தெரியல: {r['why']}. Dhan app → Orders பாருங்க")
+    log("dhan test: " + str({k: v for k, v in r.items()}))
+
 def tell_chat_id():
     """TELEGRAM_CHAT_ID not set yet: replies to the last person who wrote to the new bot with their id (never logged)"""
     r = requests.post(f"https://api.telegram.org/bot{P.TG_TOKEN}/getUpdates", json={"timeout": 60}, timeout=80).json()
@@ -418,4 +485,4 @@ if __name__ == "__main__":
         if PART == "button":
             tell_chat_id(); sys.exit(0)
         raise SystemExit("TELEGRAM_CHAT_ID missing")
-    {"button": button_test, "replay": replay}.get(PART, live)()
+    {"button": button_test, "replay": replay, "dhantest": dhan_test}.get(PART, live)()
