@@ -1,4 +1,4 @@
-# NIFTY button bot. PAPER unless DHAN_LIVE=YES (never set on GitHub). Final strategy = the 7 setups of bot v2 + 4 changes.
+# NIFTY button bot. PAPER unless DHAN_LIVE=YES (never set on GitHub). Final strategy = the 7 setups of bot v2 + changes 1-6 below.
 # Entry message -> Telegram buttons -> press = PAPER order (option LTP noted). Real orders: only through dhan_exec.py, only with DHAN_LIVE=YES.
 # The bot v2 files beside this one are unmodified copies; the 4 changes are applied here, in memory only.
 import os, sys, json, time, threading, datetime as dt
@@ -19,9 +19,11 @@ MYLOG = os.path.join("data", "btn_my_trades.csv")
 B.LOG = os.path.join("data", "btn_signals.csv")
 log = P.log
 
-# ---------------- final strategy: 4 changes on top of bot v2 ----------------
+# ---------------- final strategy (22 Dec 2026): changes on top of bot v2 ----------------
 REAL = X.LIVE                                                               # True only on Dhan Cloud with DHAN_LIVE=YES
-V.MAX_OPEN = int(os.environ.get("MAX_OPEN") or 2)                           # 1. two trades may be open together (Dhan: 1, capital)
+V.MAX_OPEN = int(os.environ.get("MAX_OPEN") or 1)                           # 1. one trade at a time (capital)
+V.OVL["pdh"]["sl"] = 0.2                                                    # 5. PDH stop max 0.2 ATR (was 0.3)
+V.MONTH_STOP_PER_LOT = 8000                                                 # 6. month stop -8,000 (was -6,000)
 _cl0, _sig0, _sim0 = V._close_loc, V.signals, V.simulate
 V._close_loc = lambda f, prev, atr: None if prev[0] - prev[1] > 1.2 * atr else _cl0(f, prev, atr)   # 2.
 DAILY = {}                                                                  # facts of earlier days for change 4
