@@ -1,6 +1,8 @@
 name: button-paper
-# PAPER only. Start 9:05 IST on market days (cron-job.org, same as bot-v2), mode = day.
+# Messages only (no orders). Runs by itself Mon-Fri. To stop it: Actions > button-paper > ... > Disable workflow.
 on:
+  schedule:
+    - cron: '53 2 * * 1-5'      # 8:23 IST Mon-Fri; the bot itself waits for 9:12 (GitHub's timer can run late)
   workflow_dispatch:
     inputs:
       mode:
@@ -44,13 +46,14 @@ jobs:
       - run: python button_bot.py
         env:
           PART: replay
+          SIGNALS: '1'
           DAY: ${{ inputs.date }}
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
           TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
   morning:
-    if: inputs.mode == 'day'
+    if: inputs.mode == 'day' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -61,6 +64,7 @@ jobs:
       - run: python button_bot.py
         env:
           PART: p1
+          SIGNALS: '1'
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
@@ -76,7 +80,7 @@ jobs:
           retention-days: 3
   afternoon:
     needs: morning
-    if: always() && inputs.mode == 'day' && !cancelled()
+    if: always() && !cancelled() && (inputs.mode == 'day' || github.event_name == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -90,6 +94,7 @@ jobs:
       - run: python button_bot.py
         env:
           PART: p2
+          SIGNALS: '1'
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
