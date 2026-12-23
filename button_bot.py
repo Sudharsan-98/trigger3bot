@@ -1,7 +1,7 @@
-# NIFTY button bot. PAPER unless DHAN_LIVE=YES (never set on GitHub). Final strategy = the 7 setups of bot v2 + changes 1-6 below.
+# NIFTY button bot. PAPER unless DHAN_LIVE=YES (never set on GitHub). Final strategy = the 7 setups of bot v2 + changes 1-6 + the 4 new setups (23 Dec 2026) below.
 # Entry message -> Telegram buttons -> press = PAPER order (option LTP noted). Real orders: only through dhan_exec.py, only with DHAN_LIVE=YES.
 # The bot v2 files beside this one are unmodified copies; the 4 changes are applied here, in memory only.
-import os, sys, json, time, threading, datetime as dt
+import os, sys, json, time, threading, inspect, datetime as dt
 import requests
 import pdh_bot as P
 import pdh_engine as E
@@ -68,14 +68,115 @@ def sig_n3(b):
             return dict(key="n3", t=x[0] + 1, side=s, slf=lambda e, s=s: e - s * 70 / k, exit=dict(k="eod", eod=909), skip=None, lots=1)
     return None
 
+# ---- 4 new setups (23 Dec 2026). All points are in ATR (average day range of 14 days); SL never wider than 100 points ----
+NEW = {"quiet": ("🌙 QUIET DAY PUSH", "Quiet Day"), "uturn": ("↩️ U-TURN 12:15", "U-Turn"), "gapc": ("🌊 BIG GAP WAKE-UP", "Big Gap"),
+       "gapp": ("🌊 BIG GAP WAKE-UP", "Big Gap"), "morn": ("🌅 MORNING TURN", "Morning Turn")}
+B.HEAD.update({k: v[0] for k, v in NEW.items()}); B.SHORT.update({k: v[1] for k, v in NEW.items()})
+V.NAMES.update({k: v[0].split(" ", 1)[1].title() for k, v in NEW.items()})
+HOLD = {"quiet": 180, "morn": 180}                                          # minutes; the others exit at 15:10
+SECOND = ("pdh", "gapc", "gapp")                                            # may be taken once more after the day's first loss
+OLD = {}                                                                    # facts of earlier days, from their 1-min candles
+_hist0, _lim0 = B.history_1m, V.sl_limit
+V.sl_limit = lambda key, atr: 1e9 if key in NEW else _lim0(key, atr)        # their SL is handled in sim_new
+_src = inspect.getsource(B.book); _a = 'it["key"] == "pdh" and len(losses) == 1'
+assert _src.count(_a) == 1, "bot_v2.book changed: check the second-chance rule"
+B.SECOND = SECOND; exec(_src.replace(_a, 'it["key"] in SECOND and len(losses) == 1'), B.__dict__)       # in memory only
+
+def five(b):
+    """{0: (o, h, l, c), ...} 5-min candles by position (0 = 9:15)"""
+    return {(x[0] - 555) // 5: x[1:] for x in V.agg(b, 5)}
+
+def range30(f, q):
+    z = [f[i] for i in range(q - 5, q + 1) if i in f]
+    return max(x[1] for x in z) - min(x[2] for x in z) if z else None
+
+def old_facts(days):
+    """days: {date: [(m, o, h, l, c)]} full earlier sessions"""
+    dl = sorted(days)[-20:]
+    if len(dl) < 20:
+        return {}
+    y = days[dl[-1]]; f = list(five(y).values()); r30 = [five(days[d]) for d in dl]
+    norm = {q: sum(v) / len(v) for q in range(5, 57) for v in [[x for x in (range30(g, q) for g in r30) if x is not None]] if v}
+    return dict(c1=y[-1][4], hi=max(x[2] for x in y), lo=min(x[3] for x in y), c5=days[dl[-5]][-1][4],
+                avg=sum((x[1] + x[2] + x[3]) / 3 for x in f) / len(f), oc10=sum(days[d][-1][4] - days[d][0][1] for d in dl[-10:]), norm=norm)
+
+def _history(obj, *a, **k):
+    h = _hist0(obj, *a, **k); today = P.now().date().isoformat()
+    OLD.clear(); OLD.update(old_facts({d: x for d, x in h.items() if d < today}))
+    log(f"new setups: {'ready' if OLD else 'OFF, history too short'} ({len(h)} days)")
+    return h
+B.history_1m = _history
+
+def sig_new(b, upto, ctx):
+    q = OLD
+    if not q:
+        return []
+    a = ctx["atr"]; o = b[0][1]; out = []
+    def add(key, t, s):
+        w = min((.35 * a), 100)
+        out.append(dict(key=key, t=t, side=s, w=w, slf=lambda e: e - s * w, exit=dict(k="new"), skip=None, lots=1))
+    def at(m):                                                              # last price before minute m, once that minute has come
+        return [x for x in b if x[0] < m][-1][4] if upto >= m else None
+    pos = (q["c1"] - q["lo"]) / max(q["hi"] - q["lo"], 1) - .5; side = 1 if pos > .2 else -1 if pos < -.2 else 0
+    # 1. Quiet Day Push: small yesterday, strong close, price goes 0.3 ATR beyond today's open before 13:00
+    if side and q["hi"] - q["lo"] < .7 * a:
+        for x in b:
+            if 556 <= x[0] < 780 and (x[2] - o >= .3 * a if side > 0 else o - x[3] >= .3 * a):
+                add("quiet", x[0] + 1, side); break
+    # 2. U-Turn 12:15: 5-day fall and a weak close yesterday, but today is up at 12:15 (and the mirror)
+    p = at(735)
+    if p is not None:
+        for s in (1, -1):
+            if s * (o - q["c5"]) < -a and s * (q["c1"] - q["avg"]) < -.1 * a and s * (p - o) > .12 * a:
+                add("uturn", 735, s)
+    # 3. Big Gap Wake-up: gap over 0.7 ATR, market slow for a while, then fast: go with that move
+    if abs(o - q["c1"]) > .7 * a:
+        f = five([x for x in b if x[0] < 555 + (upto - 555) // 5 * 5]); sp = {}
+        for i in f:
+            r = range30(f, i)
+            if i >= 5 and r is not None and q["norm"].get(i): sp[i] = r / q["norm"][i]
+        for s in (1, -1):
+            for i in range(12, 55):
+                v = [sp[j] for j in range(max(5, i - 12), i - 5) if j in sp]
+                if i in sp and i - 5 in f and v and sp[i] > 1.2 and sum(v) / len(v) < .9 and s * (f[i][3] - f[i - 5][0]) > .1 * a:
+                    add("gapc" if s > 0 else "gapp", 560 + i * 5, s); break
+    # 4. Morning Turn 9:45: ten days of falling sessions, strong close yesterday, up at 9:45 (and the mirror)
+    p = at(585)
+    if p is not None and side and side * q["oc10"] < -.28 * a and side * (p - o) > .05 * a:
+        add("morn", 585, side)
+    return out
+
+def sim_new(b, sig, last_px=None):
+    s, w, key = sig["side"], sig["w"], sig["key"]; bb = [x for x in b if x[0] >= sig["t"]]
+    e = bb[0][1] if bb else last_px
+    if e is None:
+        return None
+    sl = e - s * w; base = dict(entry=e, sl=sl, csl=sl, R=w, moves=[], tg=None)
+    if not bb:
+        return dict(base, state="pending")
+    end = min(sig["t"] + HOLD.get(key, 400) - 1, 910); st = -w; best = 0.
+    for m, o, h, l, c in bb:
+        ad, fv, op = (l - e, h - e, o - e) if s > 0 else (e - h, e - l, e - o)
+        if ad <= st:
+            p = st if m == sig["t"] else min(st, op)
+            return dict(base, csl=e + s * st, state="closed", t_out=m + 1, exit=e + s * p, why="BE" if st == 0 else "SL")
+        best = max(best, fv)
+        if key != "uturn" and st < 0 and best >= w * .3 / .35:              # after +0.3 ATR: SL to the entry price
+            st = 0.; base["moves"].append((m + 1, e))
+        if m >= end:
+            return dict(base, csl=e + s * st, state="closed", t_out=m + 1, exit=c, why="TIME" if key in HOLD else "EOD")
+    return dict(base, csl=e + s * st, state="open", last=bb[-1][4])
+
 def signals(b, upto, ctx, reg, pdh_raw_times=()):
     out, raw = _sig0(b, upto, ctx, reg, pdh_raw_times)
     if b:
-        out = out + [s for s in (sig_burst(b, upto), sig_n3(b)) if s]
+        out = out + [s for s in (sig_burst(b, upto), sig_n3(b)) if s] + sig_new(b, upto, ctx)
     return out, raw
 V.signals = signals
 
 def simulate(b, sig, last_px=None):
+    if sig["key"] in NEW:
+        return sim_new(b, sig, last_px)
     if sig["key"] != "burst":
         return _sim0(b, sig, last_px)
     s, k = sig["side"], sig["kk"]; bb = [x for x in b if x[0] >= sig["t"]]
@@ -232,6 +333,10 @@ def market_line(b, atr):
     kind = ("ஏறும் trend" if c > o else "இறங்கும் trend") if abs(c - o) > 0.55 * r and r > 0.35 * atr else "ஒரே இடத்துல சுத்துது (range)"
     return f"📊 Market: {kind}" + (", வேகமா போகுது" if fast else "")
 
+def entry_text(it, o):
+    x = B.entry_msg(it, o, False)
+    return x.replace("Day end", "3 மணி நேரம்") if it["key"] in HOLD else x
+
 def new_signal(it, day, m_now, market=""):
     bo, k, typ, d = B.option_for(it, day)
     o = dict(k=k, d=d)
@@ -245,7 +350,7 @@ def new_signal(it, day, m_now, market=""):
     with LOCK:
         S["tr"][it["id"]] = t
         if it["t_in"] >= m_now - LATE_MIN and it["state"] != "closed" and o.get("px"):
-            t["text"] = ("💰 REAL\n" if REAL else "🆕 புது strategy\n" if AUTO else "📝 PAPER\n") + B.entry_msg(it, o, False) + (f"\n{market}" if market else "")
+            t["text"] = ("💰 REAL\n" if REAL else "🆕 புது strategy\n" if AUTO else "📝 PAPER\n") + entry_text(it, o) + (f"\n{market}" if market else "")
             if AUTO:
                 t.update(st="taken", fill=o["px"], fill_at=f"{P.now():%H:%M:%S}", ts=time.time()); t["mid"] = say(t["text"]); save_state(); return
             t["ts"] = time.time(); t["st"] = "wait"; tag = f"|{S['day']}|{it['id']}"
@@ -280,7 +385,7 @@ def follow(it, t):
         if abs(sl - t.get("last_sl", it["sl"])) >= B.TRAIL_STEP:
             t["last_sl"] = sl
             if mine:
-                sl_to(t, o["px"] + o["d"] * (sl - it["entry"]) * it["side"]); say(B.sl_msg(it, o, sl, None))
+                sl_to(t, o["px"] + o["d"] * (sl - it["entry"]) * it["side"]); say(B.be_msg(it, o) if it["key"] in NEW else B.sl_msg(it, o, sl, None))
     if it["state"] == "closed":
         cur = ltp(o)
         if REAL and t["st"] in ("taken", "unsure", "sending"):
