@@ -326,31 +326,69 @@ def poll():
     return r.get("result")
 
 # ---------------- signals -> messages ----------------
-def market_line(b, atr):
-    """one line: what kind of market it is right now (today's bars only)"""
-    hi, lo = max(x[2] for x in b), min(x[3] for x in b); o, c = b[0][1], b[-1][4]; r = max(hi - lo, 1)
-    last = b[-30:]; fast = max(x[2] for x in last) - min(x[3] for x in last) > 0.35 * atr
-    kind = ("ஏறும் trend" if c > o else "இறங்கும் trend") if abs(c - o) > 0.55 * r and r > 0.35 * atr else "ஒரே இடத்துல சுத்துது (range)"
-    return f"📊 Market: {kind}" + (", வேகமா போகுது" if fast else "")
+MAX_PX = 450                                                                # 1 lot must fit the capital: never an option above this
+DELTA = {200: .72, 150: .67, 100: .62, 50: .56, 0: .5, -50: .45, -100: .4}
+def pick_option(it, day):
+    """bot v2's strike; when it costs more than MAX_PX, the first strike nearer to NIFTY that does not"""
+    bo, k, typ, d = B.option_for(it, day); o = dict(k=k, d=d)
+    if not bo:
+        return o
+    exp = bo[0]; s = 1 if typ == "CE" else -1; depth0 = depth = (round(it["entry"] / 50) * 50 - k) * s
+    for _ in range(7):
+        if bo:
+            o = dict(k=k, d=d, r={x: bo[1][x] for x in ("symbol", "token")}, exp=exp); o["px"] = ltp(o)
+            if not o["px"] or o["px"] <= MAX_PX:
+                return o
+            depth -= max(1, int((o["px"] - MAX_PX) // 38)) * 50
+        else:
+            depth -= 50
+        if depth < -100:
+            break
+        k = round(it["entry"] / 50) * 50 - s * depth; d = DELTA.get(depth, P.delta_for(depth, (exp - day).days))
+        bo = P.find_option(k, typ, exp); time.sleep(0.4)
+    log(f"no option under {MAX_PX} for {it['id']}"); o.pop("px", None)
+    return o
 
-def entry_text(it, o):
-    x = B.entry_msg(it, o, False)
-    return x.replace("Day end", "3 மணி நேரம்") if it["key"] in HOLD else x
+# ---------------- short messages: what to buy, SL, when to sell. No strategy names ----------------
+MARK = "💰" if REAL else "🆕" if AUTO else "📝"
+def opt_name(it, o, exp=False):
+    return f"{o['k']} {'CE' if it['side'] > 0 else 'PE'}" + (f" ({o['exp'].day} {o['exp']:%b})" if exp and o.get("exp") else "")
 
-def new_signal(it, day, m_now, market=""):
-    bo, k, typ, d = B.option_for(it, day)
-    o = dict(k=k, d=d)
-    if bo:
-        o.update(r={x: bo[1][x] for x in ("symbol", "token")}, exp=bo[0]); o["px"] = ltp(o)
+def clock12(m):
+    return f"{(m // 60 - 1) % 12 + 1}:{m % 60:02d}"
+
+def sell_when(it, t):
+    if t.get("tg_px"):
+        return f"Target: ₹{t['tg_px']:.0f}"
+    if it["key"] in ("piv", "vwap"):
+        return "விற்க: message வரும்"
+    m = {"mid": min(it["t_in"] + 120, 900), "fc": 912, "exp": 915, "n3": 909}.get(it["key"], min(it["t_in"] + HOLD.get(it["key"], 400), 910))
+    return f"விற்க: {clock12(m)} மணிக்கு"
+
+def entry_text(it, o, t):
+    return f"{MARK} BUY {opt_name(it, o, True)}\nவிலை: ₹{o['px']:.0f}\nSL: ₹{t['sl_px']:.0f}\n{sell_when(it, t)}"
+
+def sl_text(it, o, px):
+    return f"{MARK} {opt_name(it, o)}\nSL-ஐ ₹{px:.0f}-க்கு மாத்து"
+
+def exit_text(it, o, fill, cur):
+    if not cur:
+        return f"{MARK} SELL {opt_name(it, o)}\nஇப்பவே வித்துடு"
+    x = (cur - fill) * P.LOT - 300
+    return f"{MARK} SELL {opt_name(it, o)} ₹{cur:.0f}\n{'லாபம்' if x >= 0 else 'நஷ்டம்'} {rs_txt(x)}"
+
+def new_signal(it, day, m_now):
+    o = pick_option(it, day); d = o["d"]
     t = dict(o=o, st="late", ts=0, key=it["key"], side=it["side"], closed=False, real=REAL)
     if o.get("px"):
         t["sl_px"] = max(o["px"] - d * abs(it["entry"] - it["sl"]), 1)
-        if it.get("tg") and it["key"] not in ("piv", "vwap"):
-            t["tg_px"] = o["px"] + d * abs(it["tg"] - it["entry"])
+        tg = it.get("tg") or (it["entry"] + 1.5 * abs(it["entry"] - it["csl"]) if it["key"] == "cl" else None)     # cl: 1.5R (not known yet at the entry minute)
+        if tg and it["key"] not in ("piv", "vwap"):
+            t["tg_px"] = o["px"] + d * abs(tg - it["entry"])
     with LOCK:
         S["tr"][it["id"]] = t
         if it["t_in"] >= m_now - LATE_MIN and it["state"] != "closed" and o.get("px"):
-            t["text"] = ("💰 REAL\n" if REAL else "🆕 புது strategy\n" if AUTO else "📝 PAPER\n") + entry_text(it, o) + (f"\n{market}" if market else "")
+            t["text"] = entry_text(it, o, t)
             if AUTO:
                 t.update(st="taken", fill=o["px"], fill_at=f"{P.now():%H:%M:%S}", ts=time.time()); t["mid"] = say(t["text"]); save_state(); return
             t["ts"] = time.time(); t["st"] = "wait"; tag = f"|{S['day']}|{it['id']}"
@@ -375,17 +413,17 @@ def follow(it, t):
             say(f"{B._opt_line(it, dict(o, px=t['fill']))}\n⏹ DHAN-ல trade மூடியாச்சு (SL / target). விலை Dhan app-ல பாருங்க"); return
     if it["key"] == "pdh":
         r = it["t_raw"]
-        for tag, mm, fn in (("be", r["be_m"], B.be_msg), ("lk", r["lock_m"], B.lock_msg)):
+        for tag, mm in (("be", r["be_m"]), ("lk", r["lock_m"])):
             if mm and not t.get(tag) and (r["open"] or r["xm"] > mm):
                 t[tag] = True
                 if mine:
-                    sl_to(t, o["px"] if tag == "be" else o["px"] + o["d"] * r["R"]); say(fn(it, o))
+                    px = o["px"] if tag == "be" else o["px"] + o["d"] * r["R"]; sl_to(t, px); say(sl_text(it, o, px))
     elif it.get("moves") and it["state"] == "open":
         sl = it["moves"][-1][1]
         if abs(sl - t.get("last_sl", it["sl"])) >= B.TRAIL_STEP:
             t["last_sl"] = sl
             if mine:
-                sl_to(t, o["px"] + o["d"] * (sl - it["entry"]) * it["side"]); say(B.be_msg(it, o) if it["key"] in NEW else B.sl_msg(it, o, sl, None))
+                px = o["px"] + o["d"] * (sl - it["entry"]) * it["side"]; sl_to(t, px); say(sl_text(it, o, px))
     if it["state"] == "closed":
         cur = ltp(o)
         if REAL and t["st"] in ("taken", "unsure", "sending"):
@@ -398,7 +436,7 @@ def follow(it, t):
                 t["st"] = "expired"; edit(t, "⌛ signal முடிஞ்சது")
         B.save(it, o, cur, S["day"])
         if mine:
-            say(B.exit_msg(it, dict(o, px=t["fill"]), cur))
+            say(exit_text(it, o, t["fill"], cur))
             new = not os.path.exists(MYLOG)
             with open(MYLOG, "a", encoding="utf-8") as f:
                 if new: f.write("date,setup,option,pressed_at,signal_price,fill,exit,reason,rs_before_cost\n")
@@ -415,7 +453,7 @@ def summary():
     a = [(t["out"] - t["o"]["px"]) * P.LOT - 300 for t in S["tr"].values() if t.get("out") and t["o"].get("px")]
     m = [(t["out"] - t["fill"]) * P.LOT - 300 for t in S["tr"].values() if t["st"] == "taken" and t.get("out")]
     if AUTO:
-        return f"📊 புது strategy இன்று: {len(a)} trade | {rs_txt(sum(a))} (₹300 செலவு கழிச்சு)"
+        return f"🆕 இன்று: {len(a)} trade, {'லாபம்' if sum(a) >= 0 else 'நஷ்டம்'} {rs_txt(sum(a))}" if a else "🆕 இன்று trade இல்ல"
     return f"📊 {'REAL' if REAL else 'PAPER'} இன்று (₹300 செலவு கழிச்சு)\nநீங்க எடுத்தது: {len(m)} | {rs_txt(sum(m))}\nஎல்லா signal: {len(a)} | {rs_txt(sum(a))}"
 
 def daily_rows(obj, today):
@@ -453,7 +491,7 @@ def live():
     DAILY.clear(); DAILY.update(daily_facts(daily_rows(obj, today)))
     th = threading.Thread(target=(lambda: None) if AUTO else listener, daemon=True); th.start()
     if PART in ("p1", "cloud"):
-        say(f"✅ Button bot ON ({day:%d %b}) - " + ("REAL, button அழுத்தினா Dhan-ல order போகும்" if REAL else "PAPER, நிஜ order போகாது") if not AUTO else f"✅ புது strategy ON ({day:%d %b})")
+        say(f"✅ Button bot ON ({day:%d %b}) - " + ("REAL, button அழுத்தினா Dhan-ல order போகும்" if REAL else "PAPER, நிஜ order போகாது") if not AUTO else f"🆕 ON ({day.day} {day:%b})")
     pdh, last3 = [], None
     try:
         while P.mins(P.now()) < END:
@@ -489,7 +527,7 @@ def step(b, hist, today, month, regime_pdh, ctx, reg, last3, pdh, day, m_now):
         if it["skip"]:
             continue
         if it["id"] not in S["tr"]:
-            new_signal(it, day, m_now, market_line(b, ctx["atr"]))
+            new_signal(it, day, m_now)
         t = S["tr"][it["id"]]
         if not t["closed"]:
             follow(it, t)
@@ -535,9 +573,10 @@ def replay():
     regime_pdh = E.regime_on(hist, sorted(hist), month); ctx, reg = B.build_ctx(obj, D)
     rows = daily_rows(obj, D); DAILY.clear(); DAILY.update(daily_facts(rows))
     log(f"replay {D}: {len(full)} candles, {len(hist)} old days, daily rows {len(rows)} last {rows[-1][0] if rows else None}, facts {DAILY}")
-    head = f"🧪 TEST - {d0:%d %b} market (பழசு, நிஜ trade இல்ல)\n"; say0 = say; TAG[0] = head
-    globals()["say"] = lambda text, buttons=None: say0(head + f"🕐 {P.hhmm(clk[0])}\n" + text, buttons)
-    say(f"{D} market-ஐ ஓட்டுறேன்." + ("" if AUTO else " Button வந்தா 60 வினாடிக்குள்ள அழுத்துங்க."))
+    head = f"🧪 TEST {d0.day} {d0:%b}"; say0 = say; TAG[0] = head
+    globals()["say"] = lambda text, buttons=None: say0(head + f", {clock12(clk[0])}\n" + text, buttons)
+    if not AUTO:
+        say("Button வந்தா 60 வினாடிக்குள்ள அழுத்துங்க.")
     last3, pdh = None, []
     for m in range(556, P2_END + 1):
         clk[0] = m
@@ -548,10 +587,7 @@ def replay():
                 if u.get("callback_query"):
                     press(u["callback_query"])
             expire()
-    lines = [summary()]
-    for t in S["tr"].values():
-        o = t["o"]; lines.append(f"• {V.NAMES[t['key']]} {o['k']} {'CE' if t['side'] > 0 else 'PE'}: ₹{o.get('px') or 0:.0f} → ₹{t.get('out') or 0:.0f}" + ("" if AUTO else " (எடுத்தீங்க)" if t["st"] == "taken" else " (எடுக்கல)"))
-    say("\n".join(lines))
+    say(summary())
 
 def dhan_test():
     """Dhan Cloud: does a press really reach Dhan? One lot at a price that will not fill (₹0.50 = ₹33 at the very most), then cancelled."""
