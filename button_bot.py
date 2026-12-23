@@ -500,7 +500,8 @@ def live():
                 if m_now >= 556:
                     b = bars_now(OBJ["o"])
                     if not b and m_now >= 600:
-                        say("Market leave"); return
+                        if PART != "p2": say("🆕 Market leave")
+                        return
                     if b:
                         last3, pdh = step(b, hist, today, month, regime_pdh, ctx, reg, last3, pdh, day, m_now)
             except Exception as e:

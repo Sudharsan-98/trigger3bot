@@ -2,7 +2,9 @@ name: button-paper
 # Messages only (no orders). Runs by itself Mon-Fri. To stop it: Actions > button-paper > ... > Disable workflow.
 on:
   schedule:
-    - cron: '53 2 * * 1-5'      # 8:23 IST Mon-Fri; the bot itself waits for 9:12 (GitHub's timer can run late)
+    - cron: '7 2 * * 1-5'       # 7:37 / 8:07 / 8:23 IST Mon-Fri: GitHub's timer runs late or misses, so three tries.
+    - cron: '37 2 * * 1-5'      # Only one runs (see concurrency); the bot itself waits for 9:12
+    - cron: '53 2 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
@@ -55,7 +57,7 @@ jobs:
   morning:
     if: inputs.mode == 'day' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -82,7 +84,7 @@ jobs:
     needs: morning
     if: always() && !cancelled() && (inputs.mode == 'day' || github.event_name == 'schedule')
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
