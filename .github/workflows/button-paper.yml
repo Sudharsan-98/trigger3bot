@@ -15,7 +15,7 @@ on:
         required: false
         default: ''
 concurrency:
-  group: button-paper-${{ inputs.mode }}
+  group: button-paper-${{ inputs.mode || 'day' }}      # timer run and hand-started day run never run together
   cancel-in-progress: false
 permissions:
   contents: write
