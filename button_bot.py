@@ -349,10 +349,10 @@ def pick_option(it, day):
     log(f"no option under {MAX_PX} for {it['id']}"); o.pop("px", None)
     return o
 
-# ---------------- short messages: what to buy, SL, when to sell. No strategy names ----------------
+# ---------------- short messages: what to buy, SL, when to sell, strategy name last ----------------
 MARK = "💰" if REAL else "🆕" if AUTO else "📝"
-def opt_name(it, o, exp=False):
-    return f"{o['k']} {'CE' if it['side'] > 0 else 'PE'}" + (f" ({o['exp'].day} {o['exp']:%b})" if exp and o.get("exp") else "")
+def opt_name(it, o):
+    return (f"{o['exp'].day} {o['exp']:%b} " if o.get("exp") else "") + f"{o['k']} {'CE' if it['side'] > 0 else 'PE'}"
 
 def clock12(m):
     return f"{(m // 60 - 1) % 12 + 1}:{m % 60:02d}"
@@ -366,16 +366,16 @@ def sell_when(it, t):
     return f"விற்க: {clock12(m)} மணிக்கு"
 
 def entry_text(it, o, t):
-    return f"{MARK} BUY {opt_name(it, o, True)}\nவிலை: ₹{o['px']:.0f}\nSL: ₹{t['sl_px']:.0f}\n{sell_when(it, t)}"
+    return f"{MARK} BUY {opt_name(it, o)}\nவிலை: ₹{o['px']:.0f}\nSL: ₹{t['sl_px']:.0f}\n{sell_when(it, t)}\n{V.NAMES[it['key']]}"
 
 def sl_text(it, o, px):
-    return f"{MARK} {opt_name(it, o)}\nSL-ஐ ₹{px:.0f}-க்கு மாத்து"
+    return f"{MARK} {opt_name(it, o)}\nSL-ஐ ₹{px:.0f}-க்கு மாத்து\n{V.NAMES[it['key']]}"
 
 def exit_text(it, o, fill, cur):
     if not cur:
-        return f"{MARK} SELL {opt_name(it, o)}\nஇப்பவே வித்துடு"
+        return f"{MARK} SELL {opt_name(it, o)}\nஇப்பவே வித்துடு\n{V.NAMES[it['key']]}"
     x = (cur - fill) * P.LOT - 300
-    return f"{MARK} SELL {opt_name(it, o)} ₹{cur:.0f}\n{'லாபம்' if x >= 0 else 'நஷ்டம்'} {rs_txt(x)}"
+    return f"{MARK} SELL {opt_name(it, o)} ₹{cur:.0f}\n{'லாபம்' if x >= 0 else 'நஷ்டம்'} {rs_txt(x)}\n{V.NAMES[it['key']]}"
 
 def new_signal(it, day, m_now):
     o = pick_option(it, day); d = o["d"]
