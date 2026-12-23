@@ -1,5 +1,5 @@
-name: button-paper
-# Messages only (no orders). Runs by itself Mon-Fri. To stop it: Actions > button-paper > ... > Disable workflow.
+name: new-bot
+# Messages only (no orders). Runs by itself Mon-Fri. To stop it: Actions > new-bot > ... > Disable workflow.
 on:
   schedule:
     - cron: '7 2 * * 1-5'       # 7:37 / 8:07 / 8:23 IST Mon-Fri: GitHub's timer runs late or misses, so three tries.
@@ -8,34 +8,24 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'button = try the button, replay = one past day as a test, day = full market day'
+        description: 'day = full market day, replay = one past day as a test (Telegram messages only)'
         type: choice
-        options: ['button', 'replay', 'day']
-        default: 'button'
+        options: ['day', 'replay']
+        default: 'day'
       date:
         description: 'replay only: 2026-12-22 (empty = today)'
         required: false
         default: ''
 concurrency:
-  group: button-paper-${{ inputs.mode || 'day' }}      # timer run and hand-started day run never run together
+  group: new-bot-${{ inputs.mode || 'day' }}      # timer run and hand-started day run never run together
   cancel-in-progress: false
 permissions:
   contents: write
 env:
   TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 jobs:
-  button:
-    if: inputs.mode == 'button'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install -q pyotp requests
-      - run: python button_bot.py
-        env: { PART: button }
   replay:
     if: inputs.mode == 'replay'
     runs-on: ubuntu-latest
@@ -45,10 +35,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q smartapi-python pyotp pandas requests logzero websocket-client
-      - run: python button_bot.py
+      - run: python new_bot.py
         env:
           PART: replay
-          SIGNALS: '1'
           DAY: ${{ inputs.date }}
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
@@ -63,10 +52,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q smartapi-python pyotp pandas requests logzero websocket-client
-      - run: python button_bot.py
+      - run: python new_bot.py
         env:
           PART: p1
-          SIGNALS: '1'
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
@@ -77,7 +65,7 @@ jobs:
           name: state
           path: |
             data/state.json
-            data/btn_*
+            data/new_*
           if-no-files-found: ignore
           retention-days: 3
   afternoon:
@@ -93,22 +81,21 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with: { name: state, path: data/ }
-      - run: python button_bot.py
+      - run: python new_bot.py
         env:
           PART: p2
-          SIGNALS: '1'
           API_KEY: ${{ secrets.API_KEY }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           PIN: ${{ secrets.PIN }}
           TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
-      - name: Save paper log
+      - name: Save trade log
         if: always()
         run: |
-          if ls data/btn_* >/dev/null 2>&1; then
-            git config user.name "button-bot"
-            git config user.email "button-bot@users.noreply.github.com"
-            git add data/btn_*
-            git commit -m "paper $(date +%F)" || exit 0
+          if ls data/new_* >/dev/null 2>&1; then
+            git config user.name "new-bot"
+            git config user.email "new-bot@users.noreply.github.com"
+            git add data/new_*
+            git commit -m "new bot $(date +%F)" || exit 0
             for i in 1 2 3; do
               git pull --rebase --autostash origin main && git push origin HEAD:main && exit 0
               git rebase --abort 2>/dev/null; sleep 5
