@@ -70,12 +70,12 @@ function alertCard(a){
   const sub=a.st!=='skip'&&a.new?'<div class="d">🆕 test மட்டும், பணம் போட வேண்டாம்</div>':a.st==='ready'?`<div class="d">NIFTY ${num(a.lvl)} கிட்ட entry வரலாம். இந்த strike-ஐ எடுத்து வெச்சுக்கோங்க</div>`:a.st==='entry'?'<div class="d">Telegram message பாருங்க</div>':'';
   return `<div class="al ${a.st}"><div class="k">${HEAD[a.st]}</div><div class="n">${line}</div>${opt}${sub}</div>`;
 }
-function render(d){
+function render(d,slow){
   const N=d.nifty||{},A=d.alerts||[];
   $('px').textContent=num(N.last,1);
   $('chg').innerHTML=N.chg==null?'':`<span class="${cls(N.chg)}">${N.chg>=0?'▲':'▼'} ${num(Math.abs(N.chg),1)} (${esc(N.pct)}%)</span>`;
-  const age=(Date.now()-new Date(d.updated.replace(' ','T')+':00+05:30'))/60000,stale=age>5;
-  $('upd').textContent=`${d.date} · ${d.updated.slice(11)} update`+(stale?' · பழைய data':'');
+  const age=(Date.now()-new Date(d.updated.replace(' ','T')+':00+05:30'))/60000,stale=age>(slow?9:5);
+  $('upd').textContent=`${d.date} · ${d.updated.slice(11)} update`+(stale?' · பழைய data':slow?' · 5 நிமிஷம் வரை தாமதம்':'');
   const live=stale?[]:A;let h=live.map(alertCard).join('');
   if(!live.some(a=>a.st!=='skip')){
     const run=(d.open||[]).length;
@@ -109,7 +109,13 @@ async function load(){
     const r=await fetch(API+'dash.json?ref=dash-new',{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});
     if(!r.ok)throw new Error(r.status);
     render(await r.json());
-  }catch(e){$('upd').textContent='Data கிடைக்கலை ('+e.message+'), கொஞ்ச நேரத்துல தானா வரும்';}
+  }catch(e){
+    try{   // GitHub's hourly limit for this network is used up: the slower copy (up to 5 minutes old)
+      const r=await fetch('https://raw.githubusercontent.com/Sudharsan-98/trigger3bot/dash-new/dash.json',{cache:'no-store'});
+      if(!r.ok)throw e;
+      render(await r.json(),true);
+    }catch(_){$('upd').textContent='Data கிடைக்கலை ('+e.message+'), கொஞ்ச நேரத்துல தானா வரும்';}
+  }
 }
 load();setInterval(load,63000);
 }
