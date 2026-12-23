@@ -437,13 +437,16 @@ def board(b, ctx, res, old):
     for keys, items in ((OLD7, res[0]), (NEW6, res[1])):
         took = [x for x in items if not x["skip"]]
         loss = sum(x["state"] == "closed" and V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], 1) < 0 for x in took)
+        # only the first of Pivot Retest / Midday per day counts, and VWAP Reclaim only when nothing came before it (skipped signals count too)
+        came = {x["key"] for x in items}
+        blocked = ({"piv", "mid", "vwap"} if came & {"piv", "mid"} else {"vwap"} if came & {"fc", "cl", "pdh"} else set()) | (came & {"fc", "cl", "exp"})
         for key in keys:
             a, z = WIN[key]; z = min(z, V.LATE); mine = [x for x in took if base_key(x["key"]) == key]
             rs_ = [r for r in rd.values() if r["key"] == key]; sk = [r for r in rs_ if r["st"] == "skip"]
             if any(r["st"] == "ready" for r in rs_): st, tx = "ready", "ரெடியா இருங்க"
             elif mine and mine[-1]["state"] != "closed": st, tx = "open", "ENTRY"
             elif mine: st, tx = "done", "முடிஞ்சது"
-            elif upto > z or not possible(key, b, ctx) or len(took) >= V.MAX_TRADES or loss > 1 or loss == 1 and key not in ("pdh", "gapc"):
+            elif upto > z or not possible(key, b, ctx) or key in blocked or len(took) >= V.MAX_TRADES or loss > 1 or loss == 1 and key not in ("pdh", "gapc"):
                 st, tx = ("skip", "SKIP") if sk else ("na", "இன்னைக்கு வராது")
             elif sk and upto - max(r["when"] for r in sk) < 30: st, tx = "skip", "SKIP"
             else: st, tx = "wait", "WAIT" if upto >= a else f"WAIT ({clock12(a)} முதல்)"
