@@ -1,55 +1,85 @@
-name: bot-v2
-# Started by cron-job.org (GitHub API workflow_dispatch): 9:05 IST with test=p1, 12:35 IST with test=p2.
-# No GitHub schedule on purpose (GitHub cron runs late / fails).
+name: NIFTY bot
+# cron-job.org இதை தினமும் ஆரம்பிக்கும்: 9:05 (test = p1), 12:35 (test = p2). இந்த file பேரை மாத்தக்கூடாது, மாத்தினா அது வேலை செய்யாது.
+# 9:05 job நாள் முழுக்க ஓடும் (காலை + மதியம்). 12:35 job ஒரு backup: காலை job ஓடிட்டு இருந்தா இது எதுவும் செய்யாது.
+# கையால test பண்ண: Actions > NIFTY bot > Run workflow > replay, date.   நிறுத்த: Actions > NIFTY bot > ... > Disable workflow
 on:
   workflow_dispatch:
     inputs:
       test:
-        description: 'Mode (no = full day, p1 = till 12:40, p2 = from 12:35, demo = last 3 days as live messages)'
+        description: 'p1 / p2 = இன்னைக்கு ஓட்டு, replay = பழைய ஒரு நாள் test'
         type: choice
-        options: ['no', 'p1', 'p2', 'demo']
-        default: 'demo'
+        options: ['p1', 'p2', 'replay']
+        default: 'replay'
+      date:
+        description: 'replay மட்டும்: 2026-12-24'
+        required: false
+        default: ''
       months:
-        description: 'demo only: months like 2026-12 or 2026-11,2026-12 (empty = last month + this month)'
+        description: 'பயன்படாது (பழைய cron-job.org job-க்காக மட்டும் விட்டது)'
         required: false
         default: ''
 concurrency:
-  group: v2-${{ github.event.inputs.test == 'p2' && 'p2' || github.event.inputs.test == 'demo' && github.run_id || 'p1' }}
+  group: bot-${{ inputs.test == 'replay' && 'replay' || 'day' }}      # ஒரே நேரத்துல ஒரு bot தான் ஓடும்
   cancel-in-progress: false
 permissions:
   contents: write
+env:
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  API_KEY: ${{ secrets.API_KEY }}
+  CLIENT_ID: ${{ secrets.CLIENT_ID }}
+  PIN: ${{ secrets.PIN }}
+  TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
+  PACKAGES: smartapi-python pyotp pandas requests logzero websocket-client
 jobs:
-  run:
+  replay:
+    if: inputs.test == 'replay'
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install smartapi-python pyotp pandas requests logzero websocket-client
-      - name: Run bot v2
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-          CLIENT_ID: ${{ secrets.CLIENT_ID }}
-          PIN: ${{ secrets.PIN }}
-          TOTP_SECRET: ${{ secrets.TOTP_SECRET }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TEST: ${{ github.event.inputs.test }}
-          DEMO_MONTHS: ${{ github.event.inputs.months }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python bot_v2.py
-      - name: Save trade log to GitHub
+        with: { python-version: '3.12' }
+      - run: pip install -q $PACKAGES
+      - run: python bot/main.py
+        env: { PART: replay, DAY: '${{ inputs.date }}' }
+  morning:
+    if: inputs.test != 'replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q $PACKAGES
+      - run: python bot/main.py
+        env: { PART: p1 }
+      - uses: actions/upload-artifact@v4                                # மதிய job-க்கு: இன்னைக்கு வந்த signals
+        if: always()
+        with: { name: state, path: "data/state.json\ndata/trades.csv", if-no-files-found: ignore, retention-days: 3 }
+  afternoon:
+    needs: morning
+    if: always() && !cancelled() && inputs.test != 'replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q $PACKAGES
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: state, path: data/ }
+      - run: python bot/main.py
+        env: { PART: p2 }
+      - name: Save trades
         if: always()
         run: |
-          if ls data/v2_* >/dev/null 2>&1; then
-            git config user.name "bot-v2"
-            git config user.email "bot-v2@users.noreply.github.com"
-            git add data/v2_*
-            git commit -m "bot v2 $(date +%F)" || exit 0
-            for i in 1 2 3; do
-              git pull --rebase --autostash -X theirs origin main && git push origin HEAD:main && exit 0
-              git rebase --abort 2>/dev/null; sleep 5
-            done
-          fi
+          git config user.name "nifty-bot"; git config user.email "nifty-bot@users.noreply.github.com"
+          git add data/trades.csv
+          git commit -m "trades $(TZ=Asia/Kolkata date +%F)" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null; sleep 5
+          done

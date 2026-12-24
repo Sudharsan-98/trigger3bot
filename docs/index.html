@@ -51,7 +51,7 @@ h2{font:700 15px "Red Hat Display","Noto Sans Tamil",sans-serif;color:var(--mute
 <div class="card" id="setups"></div>
 <h2>இன்னைக்கு முடிஞ்ச trades</h2>
 <div class="card"><div id="closed" class="mute">இன்னும் இல்லை</div><div id="tot"></div></div>
-<p class="foot">🆕 = test strategy, பணம் போட வேண்டாம். "ரெடியா இருங்க" வந்தா உடனே வாங்க வேண்டாம்: Telegram-ல BUY message வந்ததும் தான் வாங்கணும். Page நிமிஷத்துக்கு ஒரு தடவை தானா update ஆகும்.</p>
+<p class="foot">"ரெடியா இருங்க" வந்தா உடனே வாங்க வேண்டாம்: Telegram-ல BUY message வந்ததும் தான் வாங்கணும். Page நிமிஷத்துக்கு ஒரு தடவை தானா update ஆகும்.</p>
 </main>
 <script>
 {
@@ -61,13 +61,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const num=(n,d=0)=>n==null?'—':Number(n).toLocaleString('en-IN',{maximumFractionDigits:d});
 const rs=n=>n==null?'':(n>=0?'+':'−')+'₹'+num(Math.abs(n));
 const cls=n=>n>=0?'pos':'neg';
-const nw=x=>x.new?'🆕 ':'';
 const HEAD={entry:'✅ ENTRY வந்தாச்சு',ready:'🔔 ரெடியா இருங்க',skip:'⏭ ENTRY SKIP'};
 
 function alertCard(a){
-  const line={entry:`${nw(a)}${esc(a.name)}`,ready:`${nw(a)}${esc(a.name)} வரப்போகுது`,skip:`${nw(a)}${esc(a.name)} வரல, வாங்க வேண்டாம்`}[a.st];
+  const line={entry:`${esc(a.name)}`,ready:`${esc(a.name)} வரப்போகுது`,skip:`${esc(a.name)} வரல, வாங்க வேண்டாம்`}[a.st];
   const opt=a.st==='skip'||!a.opt?'':`<div class="o">${esc(a.opt)}${a.px!=null?' · ₹'+num(a.px):''}</div>`;
-  const sub=a.st!=='skip'&&a.new?'<div class="d">🆕 test மட்டும், பணம் போட வேண்டாம்</div>':a.st==='ready'?`<div class="d">NIFTY ${num(a.lvl)} கிட்ட entry வரலாம். இந்த strike-ஐ எடுத்து வெச்சுக்கோங்க</div>`:a.st==='entry'?'<div class="d">Telegram message பாருங்க</div>':'';
+  const sub=a.st==='ready'?`<div class="d">NIFTY ${num(a.lvl)} கிட்ட entry வரலாம். இந்த strike-ஐ எடுத்து வெச்சுக்கோங்க</div>`:a.st==='entry'?'<div class="d">Telegram message பாருங்க</div>':'';
   return `<div class="al ${a.st}"><div class="k">${HEAD[a.st]}</div><div class="n">${line}</div>${opt}${sub}</div>`;
 }
 function render(d,slow){
@@ -89,7 +88,7 @@ function render(d,slow){
   document.title=r?(r.st==='ready'?'🔔 ரெடி: ':'✅ ENTRY: ')+r.name:'NIFTY Bot Dashboard';
 
   $('open').innerHTML=(d.open||[]).map(t=>`
-    <div class="card tr ${t.side==='PE'?'pe':''}"><div class="o">${nw(t)}${esc(t.option)}</div>
+    <div class="card tr ${t.side==='PE'?'pe':''}"><div class="o">${esc(t.option)}</div>
       <div class="mute" style="font-size:13px">${esc(t.setup)} · ${esc(t.t_in)} entry</div>
       <div class="g"><div>Entry<b>₹${num(t.entry)}</b></div><div>SL<b>₹${num(t.sl)}</b></div>
       <div>இப்போ<b class="${cls(t.rs??0)}">₹${num(t.now)}</b></div></div>
@@ -97,12 +96,12 @@ function render(d,slow){
     ||'<div class="card mute">இப்போ open trade இல்லை</div>';
 
   const RK=['ready','open','wait','skip','done','na'];
-  $('setups').innerHTML=[...(d.setups||[])].sort((a,b)=>RK.indexOf(a.state)-RK.indexOf(b.state)).map(s=>`<div class="st"><div class="n">${nw(s)}${esc(s.name)}</div><div class="tag t-${esc(s.state)}">${esc(s.text)}</div></div>`).join('');
+  $('setups').innerHTML=[...(d.setups||[])].sort((a,b)=>RK.indexOf(a.state)-RK.indexOf(b.state)).map(s=>`<div class="st"><div class="n">${esc(s.name)}</div><div class="tag t-${esc(s.state)}">${esc(s.text)}</div></div>`).join('');
 
   const C=d.closed||[];
-  $('closed').innerHTML=C.length?C.map(t=>`<div class="cl"><div><b style="color:var(--ink)">${nw(t)}${esc(t.option)}</b><div class="m">${esc(t.setup)} · ${esc(t.t_in)}${t.entry!=null&&t.exit!=null?` · ₹${num(t.entry)} → ₹${num(t.exit)}`:''}</div></div>
-    <div class="${cls(t.rs??t.nifty_pts??0)}" style="font-weight:600">${t.rs!=null?rs(t.rs):num(t.nifty_pts)+' pts'}</div></div>`).join(''):'இன்னும் இல்லை';
-  $('tot').innerHTML=[['பழைய bot',d.day_old],['🆕 test',d.day_new]].filter(x=>x[1]!=null).map(([n,v])=>`${n}: <span class="${cls(v)}">${rs(v)}</span>`).join(' &nbsp;·&nbsp; ');
+  $('closed').innerHTML=C.length?C.map(t=>`<div class="cl"><div><b style="color:var(--ink)">${esc(t.option)}</b><div class="m">${esc(t.setup)} · ${esc(t.t_in)}${t.entry!=null&&t.exit!=null?` · ₹${num(t.entry)} → ₹${num(t.exit)}`:''}</div></div>
+    <div class="${cls(t.rs??0)}" style="font-weight:600">${rs(t.rs)}</div></div>`).join(''):'இன்னும் இல்லை';
+  $('tot').innerHTML=d.day==null?'':`மொத்தம்: <span class="${cls(d.day)}">${rs(d.day)}</span>`;
 }
 async function load(){
   try{
