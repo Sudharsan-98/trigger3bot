@@ -215,7 +215,7 @@ def say(text):
     api("sendMessage", chat_id=P.TG_CHAT, text=text)
 
 # ---------------- state (survives the 12:32 job change) ----------------
-S = {"day": "", "tr": {}, "rd": {}}
+S = {"day": "", "tr": {}, "rd": {}, "dec": {}}                              # dec: BUY / SKIP decisions of the day (bot_v2.decide)
 OBJ = {"o": None}
 
 def save_state():
@@ -225,7 +225,7 @@ def save_state():
     os.replace(STATE + ".tmp", STATE)
 
 def load_state(day):
-    S.update(day=day, tr={}, rd={})
+    S.update(day=day, tr={}, rd={}, dec={})
     try:
         with open(STATE, encoding="utf-8") as f:
             x = json.load(f)
@@ -367,12 +367,12 @@ def prepared(it):
     o = dict(r["o"]); o["px"] = ltp(o)
     return o if o["px"] and o["px"] <= MAX_PX else None
 
-def watch(b, ctx, reg, day, pdh_of):
+def watch(b, ctx, reg, day, pdh_of, dec_old=None):
     """one minute of the READY board. Returns (items by the live bot's rules, items by the new rules)"""
     upto = b[-1][0] + 1; rd = S["rd"]; now_pdh = pdh_of(b); res = []
-    for keys, rules in ((OLD7, live_bot_rules), (NEW6, contextlib.nullcontext)):
+    for keys, rules, dec in ((OLD7, live_bot_rules, dec_old), (NEW6, contextlib.nullcontext, S["dec"])):
         with rules():
-            items = B.book([dict(t) for t in now_pdh], b, upto, ctx, reg)
+            items = B.book([dict(t) for t in now_pdh], b, upto, ctx, reg, dec)
             got = ready.coming(b, ctx, reg, pdh_of, {x["id"] for x in items if not x["skip"]}, REACH)
         res.append(items)
         for (key, side), it in got.items():
@@ -498,9 +498,11 @@ def dashboard(b, hist, today, month, regime_pdh, ctx, reg, day):
         def pdh_of(x):
             days[today] = [dict(m=g[0], o=g[1], h=g[2], l=g[3], c=g[4]) for g in V.agg(x, 3, x[-1][0] + 1)]
             return [y for y in E.run_month(days, dl, month, live=True, regime=regime_pdh)[0] if y["D"] == today] if days[today] else []
-        res = watch(b, ctx, reg, day, pdh_of); save_state()
+        old = old_status() if D0.TOKEN else None
+        dec_old = D0.fix_dec(old.get("dec") or {}) if old and old.get("updated", "")[:10] == today else None
+        res = watch(b, ctx, reg, day, pdh_of, dec_old); save_state()
         if D0.TOKEN:
-            push(board(b, ctx, res, old_status()))
+            push(board(b, ctx, res, old))
     except Exception as e:
         log("dashboard " + repr(e)[:200])
 
@@ -569,10 +571,13 @@ def step(b, hist, today, month, regime_pdh, ctx, reg, last3, pdh, day, m_now):
     if b3 and b3[-1]["m"] != last3:
         last3 = b3[-1]["m"]; days = dict(hist); days[today] = b3
         pdh = [x for x in E.run_month(days, sorted(days), month, live=True, regime=regime_pdh)[0] if x["D"] == today]
-    items = B.book([dict(x) for x in pdh], b, upto, ctx, reg)
+    items = B.book([dict(x) for x in pdh], b, upto, ctx, reg, S["dec"])
     for it in items:
         if it["skip"]:
+            if it["state"] != "pending":
+                B.decide(S["dec"], it, upto)
             continue
+        B.decide(S["dec"], it, upto)
         if it["id"] not in S["tr"]:
             new_signal(it, day, m_now)
         t = S["tr"][it["id"]]
@@ -594,7 +599,7 @@ def replay():
     P.opt_ltp = lambda o, r: P.opt_price_on(o, r, D, clk[0])
     ne = P.nearest_expiry                          # the list of contracts drops a finished expiry: weekly expiry = Tuesday
     P.nearest_expiry = lambda ref=None, name="NIFTY": d0 if (ref or d0) == d0 and d0.weekday() == 1 else ne(ref, name)
-    load_state(D); S.update(tr={}, rd={})
+    load_state(D); S.update(tr={}, rd={}, dec={})
     hist = P.setup_days(obj); hist.pop(D, None); P.load_scrips()
     regime_pdh = E.regime_on(hist, sorted(hist), month); ctx, reg = B.build_ctx(obj, D)
     rows = daily_rows(obj, D); DAILY.clear(); DAILY.update(daily_facts(rows))

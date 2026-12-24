@@ -99,9 +99,50 @@ def build_ctx(obj, today):
     log(f"v2 ctx: ATR {ctx['atr']:.0f} prev {ctx['prev']} expiry {ctx['expiry']} trend {reg}")
     return ctx, reg
 
+# ---------------- decisions: a signal that was SKIP or BUY once stays that for the day ----------------
+# Angel corrects its last candles a minute later (or the LTP fallback was used), so the rebuilt day can judge the same signal
+# differently: 24 Dec it was SKIP 9:45, BUY 9:46, SKIP 9:48. dec = {signal id: {take, skip, silent, lots, it, o}}.
+def decide(dec, it, upto, o=None):
+    """remember the decision for this item (first one wins) and, for a BUY, how the trade looks now"""
+    d = dec.setdefault(it["id"], dict(take=not it["skip"], skip=it["skip"], silent=it.get("silent"), lots=it.get("lots", 1)))
+    if d["take"]:
+        d.update(it=dict(it), seen=upto)
+        if o is not None:
+            d["o"] = o
+    return d
+
+def carry(d, b):
+    """a trade that was entered but is no longer found in the corrected candles: follow it with its last known SL / target"""
+    it = dict(d["it"]); s, ent = it["side"], it["entry"]
+    if it["state"] == "closed":
+        return it
+    t = it.get("t_raw") or {}; sl = it["sl"] if it.get("csl") is None else it["csl"]
+    if t.get("lock_m"):
+        sl = ent + s * t["R"]
+    elif t.get("be_m"):
+        sl = ent
+    end = min(it["t_in"] + 120, 900) if it["key"] == "mid" else 909 if it["key"] == "n3" else 912
+    for m, o, h, l, c in b:
+        if m < max(d["seen"], it["t_in"]):
+            continue
+        px, why = None, ""
+        if (l <= sl) if s > 0 else (h >= sl):
+            px, why = sl, "SL" if (ent - sl) * s > 0 else "BE" if sl == ent else "TRAIL"
+        elif it.get("tg") and ((h >= it["tg"]) if s > 0 else (l <= it["tg"])):
+            px, why = it["tg"], "TARGET"
+        elif m >= end:
+            px, why = c, "TIME" if it["key"] == "mid" else "EOD"
+        if px is not None:
+            it.update(state="closed", t_out=m, exit=px, why=why, pts=(px - ent) * s)
+            if t:
+                it["t_raw"] = dict(t, open=False, xm=m)
+            return it
+    it["state"] = "open"
+    return it
+
 # ---------------- the day's book ----------------
-def book(pdh_trades, b, upto, ctx, reg):
-    """all of today's trades in time order with skips + v8e portfolio rules applied"""
+def book(pdh_trades, b, upto, ctx, reg, dec=None):
+    """all of today's trades in time order with skips + v8e portfolio rules applied. dec: decisions already made today"""
     items = []
     for t in pdh_trades:
         it = dict(id=f"pdh{t['em']}", key="pdh", side=t["side"], t_in=t["em"], lots=t.get("lots", 1) or 1, t_raw=t,
@@ -122,6 +163,11 @@ def book(pdh_trades, b, upto, ctx, reg):
         if r["state"] == "closed":
             it["pts"] = (r["exit"] - r["entry"]) * s["side"]
         items.append(it)
+    dec = dec or {}; ids = {x["id"] for x in items}
+    items += [carry(d, b) for i, d in dec.items() if d["take"] and i not in ids and d.get("it")]
+    for it in items:
+        if it["id"] in dec:
+            d = dec[it["id"]]; it["skip"] = None if d["take"] else d["skip"]; it["silent"] = d["silent"]
     # ---- Rules v8e+ ----
     atr = ctx["atr"]
     for it in items:
@@ -135,15 +181,19 @@ def book(pdh_trades, b, upto, ctx, reg):
             m, px, why = ov
             it.update(state="closed", t_out=m, exit=px, why=why, pts=(px - it["entry"]) * it["side"])
     items.sort(key=lambda x: x["t_in"]); taken = []
+    held = [x for x in items if x["id"] in dec and not x["skip"]]                  # already entered: never judged again
     day = ctx["D"]; mrs = month_rs(day)
     for it in items:
         if it["skip"]:
             continue
+        if it["id"] in dec:
+            it["lots"] = dec[it["id"]]["lots"]; taken.append(it); continue
         if it["t_in"] >= V.LATE:
             it["skip"] = "14:00-க்கு மேல புது entry இல்ல"; it["silent"] = True; continue
         if len(taken) >= V.MAX_TRADES:
             it["skip"] = f"இன்று {V.MAX_TRADES} trade முடிஞ்சது"; it["silent"] = True; continue
-        if not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
+        later = [x for x in held if x["t_in"] > it["t_in"]]                        # a signal that shows up late, behind an entered trade
+        if later or not V.take_or_skip(it["t_in"], [(x["t_in"], x.get("t_out")) for x in taken]):
             it["skip"] = "ஏற்கனவே ஒரு trade open"; it["silent"] = True; continue
         closed = [x for x in taken if x.get("t_out") is not None and x["t_out"] <= it["t_in"]]
         losses = [x for x in closed if V.model_pnl(x.get("pts", 0), x["t_out"] - x["t_in"], x["lots"]) < 0]
@@ -267,6 +317,7 @@ def live(obj):
     if START == 0:
         tg(f"✅ Bot v2 ON ({now():%d %b}) - 7 setups, Rules v8e")
     sent = set(); opts = {}; trail_sent = {}; pdh_trades = []; last3 = None; done_sum = False
+    dec = {}; synced = not START                       # p2: takes over the decisions of p1 (from the dashboard data) until 12:40
     while True:
         try:
             t_now = now(); m_now = mins(t_now)
@@ -290,10 +341,17 @@ def live(obj):
                 days = dict(hist); days[today] = bars3
                 trades, mpts, stopped = E.run_month(days, sorted(days), month, live=True, regime=regime_pdh)
                 pdh_trades = [x for x in trades if x["D"] == today]
-            items = book(pdh_trades, b, upto, ctx, reg)
+            if not synced and DASH:
+                got = dash.decisions(today)
+                if got:
+                    dec = got; opts.update({i: d["o"] for i, d in got.items() if d.get("o")})
+                synced = m_now >= START
+            items = book(pdh_trades, b, upto, ctx, reg, dec)
             for it in items:
                 iid = it["id"]
                 if it["skip"]:
+                    if it["state"] != "pending":
+                        decide(dec, it, upto)
                     # send once, after the entry candle opened (state no longer "pending"), so the price is known
                     if ("s", iid) not in sent and it["state"] != "pending":
                         sent.add(("s", iid))
@@ -307,6 +365,7 @@ def live(obj):
                     if bo:
                         o.update(r=bo[1], exp=bo[0])
                         o["px"] = P.opt_ltp(obj, bo[1]) if it["t_in"] >= m_now - 4 else (P.opt_price_at(obj, bo[1], it["t_in"] + 1) or P.opt_ltp(obj, bo[1]))
+                decide(dec, it, upto, o)
                 if ("e", iid) not in sent:
                     sent.add(("e", iid))
                     if it["t_in"] >= START:
@@ -350,9 +409,9 @@ def live(obj):
                 if n_rs:
                     lines.append(f"மொத்தம்: {'+' if tot >= 0 else '-'}₹{abs(tot):,.0f}")
                 tg("\n".join(lines))
-            if DASH:
+            if DASH and synced:                        # before 12:40 the page still belongs to p1
                 try:
-                    dash.push(dash.build(now(), b, items, opts, ctx, reg, P.LOT, _opt_name))
+                    dash.push(dict(dash.build(now(), b, items, opts, ctx, reg, P.LOT, _opt_name), dec=dec))
                 except Exception as e:
                     log("dash error " + repr(e)[:150])
             log(f"v2 {hhmm(upto)} | items " + ", ".join(f"{x['key']}:{x['state']}{'(skip)' if x['skip'] else ''}" for x in items))

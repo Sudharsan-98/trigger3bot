@@ -114,11 +114,30 @@ def build(t_now, b, items, opts, ctx, reg, lot, name_of):
         setups=setups, open=open_t, closed=closed_t,
         day_rs=round(day_rs) if has_rs else None)
 
+def fix_dec(dec):
+    """decisions read back from JSON: the expiry is a date again"""
+    for d in dec.values():
+        for o in (d.get("o"),):
+            if o and isinstance(o.get("exp"), str):
+                o["exp"] = dt.date.fromisoformat(o["exp"][:10])
+    return dec
+
+def decisions(day):
+    """the BUY / SKIP decisions of the job before this one (p1 -> p2 at 12:35), {} if there are none for `day`"""
+    if not TOKEN:
+        return {}
+    try:
+        r = requests.get(API, headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github.raw+json"}, params={"ref": BRANCH}, timeout=10)
+        x = r.json() if r.status_code == 200 else {}
+        return fix_dec(x.get("dec") or {}) if x.get("updated", "")[:10] == day else {}
+    except Exception:
+        return {}
+
 def push(data):
     if not TOKEN:
         return
     h = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"}
-    body = base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode()
+    body = base64.b64encode(json.dumps(data, ensure_ascii=False, default=str).encode()).decode()
     for _ in range(2):
         if _sha["v"] is None:
             r = requests.get(API, headers=h, params={"ref": BRANCH}, timeout=10)
