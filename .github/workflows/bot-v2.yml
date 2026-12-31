@@ -1,5 +1,6 @@
 name: NIFTY bot
 # cron-job.org இதை தினமும் ஆரம்பிக்கும்: 9:05 (test = p1), 12:35 (test = p2). இந்த file பேரை மாத்தக்கூடாது, மாத்தினா அது வேலை செய்யாது.
+# Angel பதில் தராம ஒரு job நின்னா, அடுத்த job (rescue) வேற computer-ல தொடர்ந்து ஓடும்.
 # 9:05 job நாள் முழுக்க ஓடும் (காலை + மதியம்). 12:35 job ஒரு backup: காலை job ஓடிட்டு இருந்தா இது எதுவும் செய்யாது.
 # கையால test பண்ண: Actions > NIFTY bot > Run workflow > replay, date.   நிறுத்த: Actions > NIFTY bot > ... > Disable workflow
 on:
@@ -50,6 +51,7 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        with: { ref: main }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q $PACKAGES
@@ -57,7 +59,7 @@ jobs:
         env: { PART: p1 }
       - uses: actions/upload-artifact@v4                                # மதிய job-க்கு: இன்னைக்கு வந்த signals
         if: always()
-        with: { name: state, path: "data/state.json\ndata/trades.csv", if-no-files-found: ignore, retention-days: 3 }
+        with: { name: state, path: "data/state.json\ndata/trades.csv\ndata/day.pkl", if-no-files-found: ignore, retention-days: 3 }
   afternoon:
     needs: morning
     if: always() && !cancelled() && inputs.test != 'replay'
@@ -65,12 +67,36 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+        with: { ref: main }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q $PACKAGES
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with: { name: state, path: data/ }
+      - run: python bot/main.py
+        env: { PART: p2 }
+      - name: Save trades
+        if: always()
+        run: |
+          git config user.name "nifty-bot"; git config user.email "nifty-bot@users.noreply.github.com"
+          git add data/trades.csv
+          git commit -m "trades $(TZ=Asia/Kolkata date +%F)" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null; sleep 5
+          done
+  rescue:                                                              # மதிய job நின்னு போனா மட்டும்
+    needs: afternoon
+    if: always() && needs.afternoon.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q $PACKAGES
       - run: python bot/main.py
         env: { PART: p2 }
       - name: Save trades

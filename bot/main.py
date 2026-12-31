@@ -1,6 +1,6 @@
 # இங்க இருந்து தான் bot ஆரம்பிக்கும். ஒவ்வொரு நிமிஷமும்: candle எடு -> strategies -> rules -> message -> dashboard.
 # PART: p1 = காலை job (12:32 வரை), p2 = மதிய job (3:20 வரை), replay = பழைய ஒரு நாளை test பண்ண (DAY=2026-12-24)
-import os, time, datetime as dt
+import os, pickle, time, datetime as dt
 import angel, dashboard, pdh, rules, telegram, trades
 import settings as C
 import strategies as X
@@ -9,15 +9,27 @@ from tools import log, mins
 
 PART = os.environ.get("PART", "p1")
 
+OLD = os.path.join("data", "day.pkl")                     # earlier days' candles: the afternoon job of the same run need not ask Angel again
+
+def old_candles(date):
+    if PART == "p2" and os.path.exists(OLD):
+        x = pickle.load(open(OLD, "rb"))
+        if x["date"] == date:
+            log("earlier candles from the morning job"); return x
+    x = dict(date=date, m3=angel.history_3m(), m1=angel.history_1m(), daily=angel.daily())
+    if PART != "replay":
+        os.makedirs("data", exist_ok=True); pickle.dump(x, open(OLD, "wb"))
+    return x
+
 class Day:
     """everything known before today's market opens"""
     def __init__(self, day):
         self.day, self.date = day, day.isoformat()
-        self.old3 = angel.history_3m(); self.old3 = {d: [dict(zip("mohlc", x)) for x in b] for d, b in self.old3.items() if d < self.date}
+        old = old_candles(self.date); self.old3 = {d: [dict(zip("mohlc", x)) for x in b] for d, b in old["m3"].items() if d < self.date}
         angel.load_options()
         self.days = sorted(self.old3) + [self.date]; self.month = self.date[:7]
         self.regime = pdh.regime_on(self.old3, self.days[:-1], self.month)
-        self.ctx = X.day_facts(self.date, angel.history_1m(), angel.daily(), angel.nearest_expiry(day) == day)
+        self.ctx = X.day_facts(self.date, old["m1"], old["daily"], angel.nearest_expiry(day) == day)
         self.seen = (None, [])
         log(f"ATR {self.ctx['atr']:.0f}, yesterday {self.ctx['prev']}, expiry {self.ctx['expiry']}, trend {self.ctx['trend']}")
 

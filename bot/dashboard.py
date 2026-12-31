@@ -1,10 +1,9 @@
 # Dashboard page-க்கு data: "ரெடியா இருங்க" / ENTRY / SKIP / WAIT, open trades. Page: docs/index.html
 # "ரெடி" எப்படி: அடுத்த 15 நிமிஷம் NIFTY மேல / கீழ / அப்படியே போனா என்ன ஆகும்னு அதே strategy code-ல போட்டு பார்க்குது.
-import os, json, base64
-import requests
 import settings as C
 import strategies as X
 import rules
+import store
 import tools as T
 from tools import log, clock12
 from trades import S, base, option_name, pick_option, price, save_state
@@ -12,9 +11,6 @@ from trades import S, base, option_name, pick_option, price, save_state
 KEYS = ("pdh", "fc", "cl", "piv", "mid", "vwap", "exp", "morn", "quiet", "uturn", "gapc", "burst", "n3")
 REACH, HORIZON = 20, 15                                   # NIFTY points, minutes looked ahead
 GONE = 3                                                  # minutes without a chance -> SKIP
-TOKEN = os.environ.get("GITHUB_TOKEN", "")
-URL = f"https://api.github.com/repos/{os.environ.get('GITHUB_REPOSITORY', 'Sudharsan-98/trigger3bot')}/contents/dash.json"
-sha = [None]
 
 def paths(x):
     """[(points at minute 5, points at minute 10-15)] sorted by how far NIFTY has to move"""
@@ -107,24 +103,11 @@ def board(b, ctx, items):
     return dict(updated=t.strftime("%Y-%m-%d %H:%M"), date=t.strftime("%d %b %Y"), nifty=dict(last=last, chg=round(last - pc, 1), pct=round((last - pc) / pc * 100, 2)),
                 over=upto >= C.LAST_ENTRY, alerts=alerts, setups=setups, open=op, closed=cl, day=day)
 
-def push(data):
-    """dash.json on the branch dash-new; the page reads it from there"""
-    h = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"}
-    p = dict(message="dash", branch="dash-new", content=base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode())
-    for _ in range(2):
-        if sha[0] is None:
-            r = requests.get(URL, headers=h, params={"ref": "dash-new"}, timeout=10); sha[0] = r.json().get("sha") if r.status_code == 200 else ""
-        r = requests.put(URL, headers=h, json=dict(p, **({"sha": sha[0]} if sha[0] else {})), timeout=10)
-        if r.status_code in (200, 201):
-            sha[0] = r.json()["content"]["sha"]; return
-        sha[0] = None
-    log(f"dashboard push: {r.status_code}")
-
 def update(b, ctx, day, pdh_of):
     """never in the way of the messages: any problem here is only logged"""
     try:
         items = watch(b, ctx, day, pdh_of); save_state()
-        if TOKEN:
-            push(board(b, ctx, items))
+        if store.TOKEN:
+            store.write("dash.json", board(b, ctx, items))
     except Exception as e:
         log("dashboard " + repr(e)[:200])

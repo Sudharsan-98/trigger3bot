@@ -55,7 +55,7 @@ def history(interval, days, step, full):
     end = T.now().replace(hour=15, minute=30, second=0, microsecond=0) - dt.timedelta(days=1); cur = end - dt.timedelta(days=days); rows = []
     while cur < end:
         nxt = min(cur + dt.timedelta(days=step), end)
-        rows += candles(NIFTY, interval, cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30), tries=15)
+        rows += candles(NIFTY, interval, cur.replace(hour=9, minute=15), nxt.replace(hour=15, minute=30), tries=6)
         cur = nxt + dt.timedelta(days=1); time.sleep(1.5)
     return {d: b for d, b in by_day(rows).items() if len(b) >= full}
 
@@ -73,7 +73,7 @@ def history_1m():
 def daily():
     """[(date, open, high, low, close)] of earlier days"""
     end = T.now(); today = end.date().isoformat()
-    rows = candles(NIFTY, "ONE_DAY", (end - dt.timedelta(days=120)).replace(hour=9, minute=15), end, tries=10)
+    rows = candles(NIFTY, "ONE_DAY", (end - dt.timedelta(days=120)).replace(hour=9, minute=15), end, tries=6)
     out = [(dt.datetime.fromisoformat(r[0]).astimezone(T.IST).date().isoformat(), *map(float, r[1:5])) for r in rows]
     return [r for r in out if r[0] < today]
 
