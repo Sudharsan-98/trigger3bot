@@ -1,7 +1,7 @@
 # இங்க இருந்து தான் bot ஆரம்பிக்கும். ஒவ்வொரு நிமிஷமும்: candle எடு -> strategies -> rules -> message -> dashboard.
 # PART: p1 = காலை job (12:32 வரை), p2 = மதிய job (3:20 வரை), replay = பழைய ஒரு நாளை test பண்ண (DAY=2026-12-24)
 import os, pickle, time, datetime as dt
-import angel, dashboard, pdh, rules, telegram, trades
+import angel, dashboard, pdh, rules, store, telegram, trades
 import settings as C
 import strategies as X
 import tools as T
@@ -64,13 +64,13 @@ def live():
         log("nothing to do now"); return
     angel.login(); trades.load_state(day.isoformat()); D = Day(day)
     if PART == "p1":
-        telegram.say(f"Bot ON ({day.day} {day:%b})")
+        trades.say_once(f"Bot ON ({day.day} {day:%b})")
     try:
         while mins(T.now()) < end:
             try:
                 m = mins(T.now()); b = angel.today() if m >= 556 else []
                 if not b and m >= 600:
-                    if PART == "p1": telegram.say("இன்று market leave")
+                    if PART == "p1": trades.say_once("இன்று market leave")
                     return
                 if b:
                     step(D, b, m); dashboard.update(b, D.ctx, day, D.pdh_trades)
@@ -79,16 +79,19 @@ def live():
                 if any(w in repr(e).lower() for w in ("token", "session", "unauthor")):
                     try: angel.login()
                     except Exception: log("relogin failed")
+            telegram.flush()
             angel.wait(max(3, (63 - T.now().second) % 60 or 60))      # next minute + 3 seconds
         if PART == "p2":
             telegram.say(trades.summary_text())
     finally:
-        trades.save_state()
+        trades.save_state(); telegram.flush()
 
 def replay():
     """TEST: one finished day, minute by minute, through the same code as live(), with real candles and real option prices"""
     date = os.environ.get("DAY", "").strip() or T.now().date().isoformat(); day = dt.date.fromisoformat(date); clk = [930]
     T.now = lambda: dt.datetime(day.year, day.month, day.day, clk[0] // 60, clk[0] % 60, 5, tzinfo=T.IST)
+    log(f"GitHub copy: {store.write('test.json', dict(day=date)) and store.read('test.json') == dict(day=date)}")
+    store.TOKEN = ""                                       # a test never touches today's state.json
     angel.login(); full = angel.fetch_today(tries=10)
     if len(full) < 300:
         telegram.say(f"🧪 {date}: market data இல்ல"); return

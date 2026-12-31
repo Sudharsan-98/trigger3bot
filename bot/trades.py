@@ -9,7 +9,7 @@ import tools as T
 from tools import log, clock12
 
 STATE = os.path.join("data", "state.json")               # காலை job-ல இருந்து மதிய job-க்கு
-S = {"day": "", "tr": {}, "rd": {}, "dec": {}}            # tr: signals of today, rd: dashboard READY list, dec: SKIP / BUY decisions
+S = {"day": "", "tr": {}, "rd": {}, "dec": {}, "said": []}            # tr: signals of today, rd: dashboard READY list, dec: SKIP / BUY decisions
 
 copy = [""]                                               # what state.json on GitHub holds now
 
@@ -18,19 +18,24 @@ def save_state():
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(S, f, ensure_ascii=False, default=str)
     os.replace(STATE + ".tmp", STATE)
-    now = json.dumps([S["tr"], {k: dict(d, seen=0) for k, d in S["dec"].items()}], default=str)
-    if now != copy[0] and (S["tr"] or S["dec"]) and store.write("state.json", dict(S, rd={})):   # a second copy outside this job
+    now = json.dumps([S["tr"], {k: dict(d, seen=0) for k, d in S["dec"].items()}, S["said"]], default=str)
+    if now != copy[0] and (S["tr"] or S["dec"] or S["said"]) and store.write("state.json", dict(S, rd={})):   # a second copy outside this job
         copy[0] = now
 
 def load_state(day):
-    S.update(day=day, tr={}, rd={}, dec={}); copy[0] = ""
+    S.update(day=day, tr={}, rd={}, dec={}, said=[]); copy[0] = ""
     found = [store.read("state.json"), json.load(open(STATE, encoding="utf-8")) if os.path.exists(STATE) else None]
     found = [x for x in found if x and x.get("day") == day]
     if found:
-        S.update(max(found, key=lambda x: (sum(t["closed"] for t in x["tr"].values()), len(x["tr"]), len(x["dec"]), len(x["rd"])))); log(f"state: {len(S['tr'])} signals carried over")
+        S.update(max(found, key=lambda x: (sum(t["closed"] for t in x["tr"].values()), len(x["tr"]), len(x["dec"]), len(x.get("said", [])), len(x["rd"])))); log(f"state: {len(S['tr'])} signals carried over")
         for t in [*S["tr"].values(), *S["rd"].values()]:
             if t["o"].get("exp"):
                 t["o"]["exp"] = dt.date.fromisoformat(t["o"]["exp"])
+
+def say_once(text):
+    """Bot ON, leave: only once a day, also when the bot has to start again"""
+    if text not in S["said"]:
+        S["said"].append(text); telegram.say(text); save_state()
 
 # ================= option =================
 # DELTA: NIFTY 1 point நகர்ந்தா option எவ்வளவு நகரும் (ITM ஆழத்துக்கு ஏத்த மாதிரி)

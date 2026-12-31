@@ -15,7 +15,8 @@ Dashboard: https://sudharsan-98.github.io/trigger3bot
 | `bot/trades.py` | எந்த option, **Telegram message எழுத்து**, trade-ஐ பதிவு பண்றது |
 | `bot/dashboard.py` | Dashboard-க்கு data ("ரெடியா இருங்க", ENTRY, SKIP) |
 | `bot/angel.py` | Angel One: candle, option விலை |
-| `bot/telegram.py` | Message அனுப்புறது |
+| `bot/telegram.py` | Message அனுப்புறது. போகலன்னா அடுத்த நிமிஷம் திரும்ப அனுப்பும் |
+| `bot/store.py` | இன்னைக்கு trade-ஐ GitHub-ல (`dash-new` branch, `state.json`) பத்திரமா வைக்கும் |
 | `bot/main.py` | ஆரம்பம்: ஒவ்வொரு நிமிஷமும் மேல உள்ளதை வரிசையா ஓட்டும் |
 | `bot/tools.py` | நேரம், log |
 | `docs/index.html` | Dashboard page |
@@ -38,9 +39,11 @@ Dashboard: https://sudharsan-98.github.io/trigger3bot
 
 ## தினமும் எப்படி ஓடுது?
 
-1. cron-job.org காலை 9:05-க்கு bot-ஐ ஆரம்பிக்கும்
+1. cron-job.org காலை 9:05-க்கு bot-ஐ ஆரம்பிக்கும் (அது வரலன்னா GitHub-ஏ 9:12-க்கு மேல ஆரம்பிக்கும்)
 2. 9:16 முதல் 3:20 வரை ஒவ்வொரு நிமிஷமும் பார்க்கும்
 3. 3:20-க்கு "இன்று: … trade" message, `data/trades.csv`-ல பதிவு
+
+நடுவுல நின்னு போனா: அடுத்த job தானா ஆரம்பிச்சு, `state.json`-ஐ படிச்சு அதே trade-ஐ தொடரும்.
 
 பழைய நாளை test பண்ண: Actions → NIFTY bot → Run workflow → `replay` + date.
 

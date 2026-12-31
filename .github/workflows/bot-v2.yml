@@ -3,7 +3,10 @@ name: NIFTY bot
 # Angel பதில் தராம ஒரு job நின்னா, அடுத்த job (rescue) வேற computer-ல தொடர்ந்து ஓடும்.
 # 9:05 job நாள் முழுக்க ஓடும் (காலை + மதியம்). 12:35 job ஒரு backup: காலை job ஓடிட்டு இருந்தா இது எதுவும் செய்யாது.
 # கையால test பண்ண: Actions > NIFTY bot > Run workflow > replay, date.   நிறுத்த: Actions > NIFTY bot > ... > Disable workflow
+# cron-job.org ஒரு நாள் ஆரம்பிக்கலன்னா, GitHub-ஏ 9:12-க்கு ஆரம்பிக்கும் (schedule). ரெண்டும் வந்தா ஒண்ணு தான் வேலை செய்யும்.
 on:
+  schedule:
+    - cron: '42 3 * * 1-5'                                              # 9:12 IST
   workflow_dispatch:
     inputs:
       test:
