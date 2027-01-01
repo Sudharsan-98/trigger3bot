@@ -25,6 +25,7 @@ RAW = "https://raw.githubusercontent.com/Sudharsan-98/trigger3bot/"
 SCRIP = "https://images.dhan.co/api-data/api-scrip-master.csv"
 LIVE = MODE == "LIVE"
 FILLED = ("TRADED", "CLOSED", "TRIGGERED")
+EMPTY = ("DH-907", "DH-1111")          # Dhan: no data = no order yet today
 DEAD = ("REJECTED", "CANCELLED", "EXPIRED")
 
 
@@ -91,6 +92,8 @@ def unsure(e):
 def super_order(tag=None, oid=None):
     """(the order or None, error)"""
     d, e = dhan("GET", "/super/orders")
+    if e and e.startswith(EMPTY):
+        d, e = [], None
     if e:
         return None, e
     return next((x for x in d or [] if (oid and str(x.get("orderId")) == str(oid)) or (tag and x.get("correlationId") == tag)), None), None
@@ -358,6 +361,9 @@ def main():
     if e:
         say("⚠️ Auto order ஆரம்பிக்கல: " + e)
         return
+    for p in ("/super/orders", "/positions"):            # both must be readable before anything is bought
+        d, e = dhan("GET", p)
+        log(p, e or str(len(d or [])) + " " + str(sorted((d or [{}])[0])))
     opt, mine, quiet = options(), {}, 0
     log("options:", len(opt))
     while minute() < 15 * 60 + 20:

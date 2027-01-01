@@ -47,6 +47,7 @@ class World:
         if m=='GET' and s.hit('getfail'): raise rq.ConnectionError()
         if p=='/fundlimit': return Resp(200,dict(availabelBalance=s.cash))
         if p=='/positions': return Resp(200,[dict(securityId='111',netQty=s.pos)] if s.buys and not s.hit('nopos') else [])
+        if p=='/super/orders' and m=='GET' and not s.sup: return Resp(400,dict(errorCode='DH-907',errorMessage='no data'))
         if p=='/super/orders' and m=='GET': return Resp(200,[dict(o) for o in s.sup])
         if p=='/super/orders':
             if s.hit('reject'): return Resp(400,dict(errorCode='DH-906',errorMessage='Margin'))
