@@ -19,10 +19,12 @@ Dashboard: https://sudharsan-98.github.io/trigger3bot
 | `bot/store.py` | இன்னைக்கு trade-ஐ GitHub-ல (`dash-new` branch, `state.json`) பத்திரமா வைக்கும் |
 | `bot/main.py` | ஆரம்பம்: ஒவ்வொரு நிமிஷமும் மேல உள்ளதை வரிசையா ஓட்டும் |
 | `bot/tools.py` | நேரம், log |
+| `dhan/main.py` | **Auto order**: Dhan Cloud-ல ஓடுறது. `state.json`-ஐ படிச்சு BUY, SL, SELL. `MODE = "TEST"` = order போகாது |
 | `docs/index.html` | Dashboard page |
 | `data/trades.csv` | Bot எடுத்த எல்லா trades |
 | `data/nifty_one_minute.csv.gz` | பழைய NIFTY candles, test பண்ண |
 | `tests/check.py` | மாத்தினதுக்கு அப்புறம் பழைய நாட்கள்ல test பண்ண |
+| `tests/dhan_sim.py` | Auto order-ஐ போலி Dhan-ல test பண்ண |
 | `.github/workflows/bot-v2.yml` | GitHub-ல bot-ஐ ஓட்டுறது. **பேரை மாத்தக்கூடாது** (cron-job.org இதை தான் கூப்பிடுது) |
 
 ## எதை மாத்தணும்னா எங்க போகணும்?
