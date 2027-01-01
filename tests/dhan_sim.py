@@ -12,7 +12,7 @@ CSV="SEM_EXM_EXCH_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_EXPIRY_DATE,SEM_
 class World:
     """price(t minutes) -> option price; sig(t) -> state.json tr"""
     def __init__(s,price,sig,cash=30000,mode='LIVE',t0=565,**f):
-        s.T=dt.datetime(2027,1,1,0,0,tzinfo=IST)+dt.timedelta(minutes=t0);s.price=price;s.sig=sig;s.cash=cash;s.mode=mode;s.f=f;s.sup=[];s.pl=[];s.pos=0;s.minpos=0;s.tg=[];s.buys=0;s.pnl=0;s.n=100;s.cnt={}
+        s.T=dt.datetime(2027,1,1,0,0,tzinfo=IST)+dt.timedelta(minutes=t0);s.price=price;s.sig=sig;s.cash=cash;s.mode=mode;s.f=f;s.sup=[];s.pl=[];s.pos=0;s.minpos=0;s.tg=[];s.buys=0;s.pnl=0;s.n=100;s.cnt={};s.tags=set()
     def t(s): return s.T.hour*60+s.T.minute+s.T.second/60
     def hit(s,k):
         s.cnt[k]=s.cnt.get(k,0)+1;v=s.f.get(k);return v(s.cnt[k],s.t()) if v else False
@@ -21,6 +21,7 @@ class World:
     def chg(s,q,px): s.pos+=q;s.pnl-=q*px;s.minpos=min(s.minpos,s.pos)
     def match(s):
         p=s.price(s.t())
+        if s.f.get('hand') and s.t()>=s.f['hand'] and s.pos>0 and not s.cnt.get('h'): s.cnt['h']=1;s.chg(-s.pos,p)
         for o in s.sup:
             if o['orderStatus']=='PENDING' and p<=o['price'] and not s.f.get('nofill'): o['orderStatus']='TRADED';o['averageTradedPrice']=p;s.buys+=1;s.chg(o['q'],p);o['legDetails']=[dict(legName='TARGET_LEG',orderStatus='PENDING',price=o['tp']),dict(legName='STOP_LOSS_LEG',orderStatus='PENDING',price=o['sl'])]
             elif o['orderStatus']=='TRADED':
@@ -45,11 +46,11 @@ class World:
         if m!='GET' and s.mode!='LIVE': raise SystemExit('order in TEST mode!')
         if m=='GET' and s.hit('getfail'): raise rq.ConnectionError()
         if p=='/fundlimit': return Resp(200,dict(availabelBalance=s.cash))
-        if p=='/positions': return Resp(200,[dict(securityId='111',netQty=s.pos)])
+        if p=='/positions': return Resp(200,[dict(securityId='111',netQty=s.pos)] if s.buys and not s.hit('nopos') else [])
         if p=='/super/orders' and m=='GET': return Resp(200,[dict(o) for o in s.sup])
         if p=='/super/orders':
             if s.hit('reject'): return Resp(400,dict(errorCode='DH-906',errorMessage='Margin'))
-            s.n+=1;o=dict(orderId=str(s.n),correlationId=json['correlationId'],orderStatus='PENDING',price=json['price'],q=json['quantity'],tp=json['targetPrice'],sl=json['stopLossPrice'],legDetails=[]);assert json['stopLossPrice']<json['price']<json['targetPrice'];s.sup.append(o)
+            s.n+=1;o=dict(orderId=str(s.n),correlationId=json['correlationId'],orderStatus='PENDING',price=json['price'],q=json['quantity'],tp=json['targetPrice'],sl=json['stopLossPrice'],legDetails=[]);assert o['correlationId'] not in s.tags;s.tags.add(o['correlationId']);assert json['stopLossPrice']<json['price']<json['targetPrice'];s.sup.append(o)
             if s.hit('postlost'): raise rq.ConnectionError()
             if s.hit('post500'): return Resp(500,dict(errorCode='DH-908',errorMessage='x'))
             return Resp(200,dict(orderId=o['orderId']))
@@ -117,6 +118,11 @@ S={
 'GitHub dead from 11:00':World(flat,sig((600.3,{}),(700,dict(C,out=336))),github=lambda n,t:t>660),
 'Dhan GET fails 30%':World(up,sig((600.3,{}),(640,dict(sl_now=340.)),(690,dict(C,out=420))),getfail=lambda n,t:R.random()<.3),
 'SL change refused':World(flat,sig((600.3,{}),(640,dict(sl_now=300.)),(690,dict(C,out=336))),putfail=lambda n,t:True),
+'he sells by hand, price falls later':World(lambda t:336 if t<660 else max(20,336-(t-660)*3),sig((600.3,{}),(719,dict(C,out=170))),hand=640),
+'he sells by hand, then target level':World(lambda t:336 if t<660 else 336+(t-660)*3,sig((600.3,{}),(719,C)),hand=640),
+'positions list empty for 10 min':World(up,sig((600.3,{}),(690,dict(C,out=420))),nopos=lambda n,t:620<t<630),
+'option under bot SL, bot holds':World(lambda t:336 if t<620 else (255 if t<640 else 255+(t-640)*2),sig((600.3,{}),(700,dict(C,out=375)))),
+'bot dead, price crash':World(lambda t:336 if t<660 else max(20,336-(t-660)*3),sig((600.3,{}),(719,C)),github=lambda n,t:t>640),
 'TEST mode':World(flat,sig((600.3,{}),(640,dict(sl_now=300.)),(690,dict(C,out=336))),mode='TEST'),
 'late signal (bot seen 10 min later)':World(flat,sig((610,{}),(690,dict(C,out=336)))),
 }

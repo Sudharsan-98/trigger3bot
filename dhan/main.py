@@ -12,6 +12,7 @@ MAX_PRICE = 460          # never pay more than this for an option
 MAX_BUYS = 3             # a day
 LATE = 5                 # minutes: an older signal is not bought
 TRIES = ((0.03, 40), (0.08, 40))     # (pay up to this much above the bot's price, seconds to wait for the fill)
+SL_ROOM = 15             # Rs: the SL at Dhan sits this much below the bot's SL. The bot sells at its own SL (a NIFTY level); this one is for when the bot is down
 NO_ENTRY, SELL_ALL = 14 * 60 + 6, 15 * 60 + 14
 
 CLIENT = "{{CLIENT_ID}}"
@@ -101,16 +102,28 @@ def plain_order(oid, tag):
     return (d if isinstance(d, dict) and d.get("orderStatus") else None), e
 
 
+def low(sl):
+    """the SL price for Dhan"""
+    return tick(sl - SL_ROOM)
+
+
 def ended(x):
     """True when the target or the SL of this order has sold"""
     return bool(x) and (x.get("orderStatus") == "CLOSED" or any(g.get("legName") != "ENTRY_LEG" and g.get("orderStatus") == "TRADED" for g in x.get("legDetails") or []))
+
+
+def how(x):
+    """which leg has sold"""
+    g = next((g for g in (x or {}).get("legDetails") or [] if g.get("legName") != "ENTRY_LEG" and g.get("orderStatus") == "TRADED"), {})
+    return {"TARGET_LEG": "target-ல விற்றாச்சு 🎯", "STOP_LOSS_LEG": "SL-ல விற்றாச்சு"}.get(g.get("legName"), "SL / target-ல மூடியாச்சு")
 
 
 def held(sec):
     d, e = dhan("GET", "/positions")
     if e:
         return None, e
-    return sum(int(p.get("netQty") or 0) for p in d or [] if str(p.get("securityId")) == str(sec)), None
+    q = [int(p.get("netQty") or 0) for p in d or [] if str(p.get("securityId")) == str(sec)]
+    return (sum(q), None) if q else (None, "position தெரியல")      # bought today, so Dhan must show it
 
 
 def options():
@@ -145,10 +158,10 @@ def name(t):
 
 
 # ---------------- buy ----------------
-def buy(t, tag, sec, qty):
+def buy(t, tag, sec, qty, first):
     """(order id or None, price paid, reason). One try is over (filled or surely cancelled) before the next one starts"""
     px, why = t["o"]["px"], ""
-    for n, (room, wait) in enumerate(TRIES):
+    for n, (room, wait) in enumerate(TRIES, first):      # a number is never used twice, also not after a restart
         limit = tick(min(px * (1 + room), MAX_PRICE))
         d, e = dhan("GET", "/fundlimit")
         cash = float((d or {}).get("availabelBalance", (d or {}).get("availableBalance", 0)) or 0)
@@ -156,7 +169,7 @@ def buy(t, tag, sec, qty):
             return None, 0, "பணம் பத்தல: ₹" + str(round(cash)) + " இருக்கு, ₹" + str(round(limit * qty)) + " வேணும்"
         d, e = dhan("POST", "/super/orders", dict(correlationId=tag + str(n), transactionType="BUY", exchangeSegment="NSE_FNO", productType="INTRADAY",
                     orderType="LIMIT", securityId=str(sec), quantity=qty, price=limit, targetPrice=tick(t.get("tg_px") or px * 2.5),
-                    stopLossPrice=tick(t.get("sl_now") or t["sl_px"]), trailingJump=0.0))
+                    stopLossPrice=low(t.get("sl_now") or t["sl_px"]), trailingJump=0.0))
         oid = (d or {}).get("orderId")
         if e and not unsure(e):
             return None, 0, e
@@ -166,7 +179,7 @@ def buy(t, tag, sec, qty):
             x = y or x
             if x:
                 oid, st = x["orderId"], x.get("orderStatus")
-                if st in FILLED:
+                if st in FILLED or (st in DEAD and int(x.get("filledQty") or 0) > 0):
                     return oid, float(x.get("averageTradedPrice") or 0) or limit, ""
                 if st in DEAD:
                     why = x.get("omsErrorDescription") or "விலை கிடைக்கல"
@@ -182,22 +195,24 @@ def buy(t, tag, sec, qty):
 
 
 # ---------------- sell ----------------
-def sell(m, ref):
-    """(True, text) when nothing is held any more. Never sends a second sell order while an earlier one may still be alive"""
+def sell(m, ref, only_legs=False):
+    """(True, text) when nothing is held any more. only_legs: he sold by hand, just remove SL and target. Never sends a second sell order while an earlier one may still be alive"""
     x, e = super_order(oid=m["oid"])
     if e:
         return False, e
     if ended(x):
-        return True, "SL / target-ல ஏற்கனவே மூடியாச்சு"
+        return True, how(x)
     for leg in ("TARGET_LEG", "STOP_LOSS_LEG"):          # a leg left alive could sell again later
         dhan("DELETE", "/super/orders/" + str(m["oid"]) + "/" + leg)
     time.sleep(1)
     x, e = super_order(oid=m["oid"])
     if ended(x):
-        return True, "SL / target-ல மூடியாச்சு"
+        return True, how(x)
     alive = [g.get("legName") for g in (x or {}).get("legDetails") or [] if g.get("legName") != "ENTRY_LEG" and g.get("orderStatus") not in FILLED + DEAD]
     if e or alive:
         return False, e or "SL / target cancel ஆகல"
+    if only_legs:
+        return True, "நீங்க விற்றாச்சு, SL / target cancel"
     for cut in (0.97, 0.9, 0.8):
         if m.get("sell"):                                # the order of an earlier try: must be over
             y, e = plain_order(*m["sell"])
@@ -240,11 +255,13 @@ def start(i, t, mine, opt):
     key = (str(t["o"].get("exp"))[:10], int(t["o"]["k"]), "CE" if t["side"] > 0 else "PE")
     sec, lot = opt.get(key, (None, 0))
     m = dict(tag=tag, sec=sec, qty=lot * LOTS, oid=None, sl=t.get("sl_now") or t.get("sl_px"), open=False, tell=0)
-    for n in range(len(TRIES) if LIVE else 0):
+    first = 0
+    for n in range(8 if LIVE else 0):
         x, e = super_order(tag + str(n))
         if e:
             return                                       # Dhan gave no answer: look again in a few seconds, buy nothing blindly
-        if x and x.get("orderStatus") in FILLED:
+        first = n + 1 if x else first
+        if x and (x.get("orderStatus") in FILLED or (x.get("orderStatus") in DEAD and int(x.get("filledQty") or 0) > 0)):
             m.update(oid=x["orderId"], open=True)
             log("earlier order taken over:", name(t), x["orderId"])
         elif x and x.get("orderStatus") not in DEAD:
@@ -259,11 +276,18 @@ def start(i, t, mine, opt):
         return
     if not LIVE:
         m.update(oid="TEST", open=True)
-        log("TEST: BUY", name(t), "id", sec, "qty", m["qty"], "limit", tick(min(t["o"]["px"] * (1 + TRIES[0][0]), MAX_PRICE)), "SL", tick(m["sl"]), "target", tick(t.get("tg_px") or t["o"]["px"] * 2.5))
+        log("TEST: BUY", name(t), "id", sec, "qty", m["qty"], "limit", tick(min(t["o"]["px"] * (1 + TRIES[0][0]), MAX_PRICE)), "SL", low(m["sl"]), "target", tick(t.get("tg_px") or t["o"]["px"] * 2.5))
         return
-    oid, paid, why = buy(t, tag, sec, m["qty"])
+    oid, paid, why = buy(t, tag, sec, m["qty"], first)
     m.update(oid=oid, open=bool(oid))
     say("✅ Auto BUY " + name(t) + " ₹" + str(round(paid, 1)) if oid else "⚠️ Auto: " + name(t) + " வாங்கல. " + why + ". Dhan app-ல Orders பாருங்க")
+
+
+def short(t, m):
+    """sold by hand and by the SL / target in the same seconds: tell him at once"""
+    q = held(m["sec"])[0]
+    if q is not None and q < 0:
+        say("🚨 Auto: " + name(t) + " ரெண்டு தடவை வித்திருக்கு (" + str(q) + "). Dhan app-ல Positions-ல இப்பவே EXIT பண்ணுங்க")
 
 
 def follow(t, m):
@@ -285,21 +309,41 @@ def follow(t, m):
             if m["tell"] in (2, 12, 60):
                 say("⚠️ Auto: " + name(t) + " விற்க முடியல (" + text + "). Dhan app-ல இப்பவே EXIT பண்ணுங்க")
         return
+    if LIVE and time.time() >= m.get("look", 0):         # still held at Dhan?
+        m["look"] = time.time() + 5
+        x, e = super_order(oid=m["oid"])
+        m["dark"] = m.get("dark", 0) + 1 if e else 0
+        if m["dark"] == 20:
+            say("⚠️ Auto: Dhan பதில் இல்ல (" + e + "). Dhan app-ல " + name(t) + " பாருங்க")
+        if ended(x):
+            m["open"] = False
+            say("✅ Auto SELL " + name(t) + ": " + how(x))
+            short(t, m)
+            return
+        q = held(m["sec"])[0]
+        m["flat"] = m.get("flat", 0) + 1 if not e and q is not None and q <= 0 else 0      # he sold it by hand
+        if m["flat"] >= 2:
+            ok, text = sell(m, 0, only_legs=True)
+            if ok:
+                m["open"] = False
+                say("✅ Auto: " + name(t) + " " + text)
+                short(t, m)
+            return
     new = t.get("sl_now")
     if new and abs(new - m["sl"]) >= 0.05:
-        e = dhan("PUT", "/super/orders/" + str(m["oid"]), dict(orderId=str(m["oid"]), legName="STOP_LOSS_LEG", stopLossPrice=tick(new), trailingJump=0.0))[1] if LIVE else None
+        e = dhan("PUT", "/super/orders/" + str(m["oid"]), dict(orderId=str(m["oid"]), legName="STOP_LOSS_LEG", stopLossPrice=low(new), trailingJump=0.0))[1] if LIVE else None
         if not e:
-            log("SL", tick(m["sl"]), "->", tick(new))
+            log("SL", low(m["sl"]), "->", low(new))
             m["sl"] = new
             return
         m["next"] = time.time() + 10
         if ended(super_order(oid=m["oid"])[0]):
             m["open"] = False
-            say("✅ Auto: " + name(t) + " SL / target-ல மூடியாச்சு")
+            say("✅ Auto SELL " + name(t) + ": " + how(super_order(oid=m["oid"])[0]))
             return
         m["tell"] += 1
         if m["tell"] in (3, 30):
-            say("⚠️ Auto: " + name(t) + " SL மாத்த முடியல (" + e + "). Dhan-ல SL-ஐ ₹" + str(round(new)) + "-க்கு மாத்துங்க")
+            say("⚠️ Auto: " + name(t) + " SL மாத்த முடியல (" + e + "). Dhan-ல SL-ஐ ₹" + str(round(low(new))) + "-க்கு மாத்துங்க")
 
 
 def main():
