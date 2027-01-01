@@ -33,7 +33,7 @@ def coming(b, ctx, pdh_of, known):
         for a, z in paths(REACH):
             b2 = extend(b, a, z)
             for it in rules.book(pdh_of(b2), b2, b2[-1][0] + 1, ctx):
-                if not it["skip"] and it["t_in"] >= upto and it["id"] not in known:
+                if not it["skip"] and not it.get("hold") and it["t_in"] >= upto and it["id"] not in known:
                     got.setdefault((base(it["key"]), it["side"]), it)
     return got
 
@@ -51,7 +51,7 @@ def watch(b, ctx, day, pdh_of):
             r["o"]["px"] = price(r["o"]) or r["o"]["px"]
     for it in items:
         k = f"{base(it['key'])}{it['side']}"
-        if it["skip"] or it["t_in"] < upto - 1:
+        if it["skip"] or it.get("hold") or it["t_in"] < upto - 1:
             continue
         r = rd.get(k)
         if r and r["st"] == "ready":
@@ -74,7 +74,7 @@ def board(b, ctx, items):
             alerts.append(dict(st=r["st"], name=C.NAMES[r["key"]], opt=option_name(r, r["o"]) if r["o"].get("k") else "",
                                px=round(r["o"]["px"]) if r["o"].get("px") else None, side="CE" if r["side"] > 0 else "PE", lvl=r["lvl"], since=clock12(r["since"])))
     alerts.sort(key=lambda x: (("entry", "ready", "skip").index(x["st"]), abs(x["lvl"] - last)))
-    took = [x for x in items if not x["skip"]]; came = {x["key"] for x in items}
+    took = [x for x in items if not x["skip"] and not x.get("hold")]; came = {x["key"] for x in items}
     loss = sum(x["state"] == "closed" and rules.money(x.get("pts", 0), x["t_out"] - x["t_in"]) < 0 for x in took)
     # only the first of Pivot Retest / Midday per day counts, and VWAP Reclaim only when nothing came before it (skipped signals count too)
     blocked = ({"piv", "mid", "vwap"} if came & {"piv", "mid"} else {"vwap"} if came & {"fc", "cl", "pdh"} else set()) | (came & {"fc", "cl", "exp"})

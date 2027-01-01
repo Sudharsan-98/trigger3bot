@@ -91,6 +91,12 @@ def buy_text(it, o, t):
 def sl_text(it, o, px):
     return f"{option_name(it, o)}\nSL-ஐ ₹{px:.0f}-க்கு மாத்து\n{C.NAMES[it['key']]}"
 
+def hold_text(it, o, t):
+    """2nd signal on the same side: keep the option, with a new SL and a new time to sell"""
+    u = it["until"]; when = f"Target: ₹{t['tg_px']:.0f}" if t.get("tg_px") else "விற்க: message வரும்" if any(p["key"] in ("piv", "vwap") and p["state"] != "closed" for p in it["parts"]) \
+        else f"விற்க: {clock12(X.sell_minute(u['key'], u['t_in']))} மணிக்கு"
+    return f"HOLD {option_name(it, o)}\nவிற்காம வெச்சிருங்க\nSL: ₹{t['sl_now']:.0f}\n{when}\n{C.NAMES[it['parts'][-1]['key']]}"
+
 def sell_text(it, o, cur):
     if not cur:
         return f"SELL {option_name(it, o)}\nஇப்பவே வித்துடு\n{C.NAMES[it['key']]}"
@@ -122,7 +128,21 @@ def follow(it, t):
     def move(px):
         if sent:
             t["sl_now"] = px; telegram.say(sl_text(it, o, px))
-    if it["key"] == "pdh":
+    if it.get("parts") and it["state"] == "closed":
+        pass
+    elif it.get("parts"):          # joined by a 2nd signal: one SL and one target for the whole trade
+        px = lambda level: max(o["px"] + o["d"] * (level - it["entry"]) * it["side"], 1)
+        if not o.get("px"):
+            pass
+        elif t.get("parts") != len(it["parts"]):
+            t.update(parts=len(it["parts"]), stop=it["stop"], sl_now=px(it["stop"])); t.pop("tg_px", None)
+            if it["goal"]: t["tg_px"] = px(it["goal"])
+            text = hold_text(it, o, t); same = text.rsplit("\n", 1)[0]
+            if sent and same != t.get("told"):            # a 3rd signal that changes nothing: no message
+                t["told"] = same; telegram.say(text)
+        elif abs(it["stop"] - t["stop"]) >= C.SL_MESSAGE_STEP and T.mins(T.now()) < C.LAST_SL_MESSAGE:
+            t["stop"] = it["stop"]; move(px(it["stop"]))
+    elif it["key"] == "pdh":
         r = it["t_raw"]
         for tag, mm in (("be", r["be_m"]), ("lk", r["lock_m"])):
             if mm and not t.get(tag) and (r["open"] or r["xm"] > mm):

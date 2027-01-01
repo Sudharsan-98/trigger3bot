@@ -174,7 +174,7 @@ def vwap_reclaim(f15, ctx):
     return None
 
 def expiry_momentum(b, upto, ctx):
-    """Expiry Momentum: expiry நாள் 1:00 மணிக்கு NIFTY எந்த பக்கம் 0.2 ATR போயிருக்கோ அந்த பக்கம்.  3:15 வரை"""
+    """Expiry Momentum: expiry நாள் 1:00 மணிக்கு NIFTY எந்த பக்கம் 0.2 ATR போயிருக்கோ அந்த பக்கம்.  3:14 வரை (15:15 candle சில நாள் வராது)"""
     if not ctx["expiry"] or upto < 780 or not b:
         return None
     atr = ctx["atr"]; f = [x for x in agg(b, 5) if x[0] < 780]
@@ -184,7 +184,7 @@ def expiry_momentum(b, upto, ctx):
     s = 1 if (mv > 0.2 * atr and c > avg) else -1 if (mv < -0.2 * atr and c < avg) else 0
     if not s or s == 1 and ctx["trend"] != "up":
         return None
-    return dict(key="exp", t=780, side=s, slf=lambda e: e - s * 0.2 * atr, exit=dict(k="eod", eod=915))
+    return dict(key="exp", t=780, side=s, slf=lambda e: e - s * 0.2 * atr, exit=dict(k="eod", eod=914))
 
 def big_candle(b, upto):
     """Big Candle Scalp: 10:15-1:00, சராசரியை விட 3.2 மடங்கு பெரிய 5 நிமிஷ candle வந்தா அந்த பக்கம்.  SL 30, target 50, 1 மணி நேரம்"""
@@ -297,7 +297,7 @@ def pdh_skip(b, t, atr):
 # ================= EXIT: entry-ல இருந்து ஒவ்வொரு நிமிஷமா நடந்து பார்க்கிறது =================
 def sell_minute(key, t):
     """இந்த நேரத்துக்கு வித்துடணும்"""
-    return {"mid": min(t + 120, 900), "n3": 909, "exp": 915, "quiet": min(t + 180, 910), "morn": min(t + 180, 910),
+    return {"mid": min(t + 120, 900), "n3": 909, "exp": 914, "quiet": min(t + 180, 910), "morn": min(t + 180, 910),
             "uturn": 910, "gapc": 910, "gapp": 910, "burst": t + 60}.get(key, 912)
 
 def simulate(b, sig, last_px=None):

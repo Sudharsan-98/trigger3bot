@@ -59,9 +59,9 @@ class World:
             a=p.split('/');o=[z for z in s.sup if z['orderId']==a[3]][0]
             if m=='PUT':
                 if s.hit('putfail'): return Resp(400,dict(errorCode='DH-905',errorMessage='bad'))
-                g=[z for z in o['legDetails'] if z['legName']=='STOP_LOSS_LEG'][0]
+                g=[z for z in o['legDetails'] if z['legName']==json['legName']][0]
                 if g['orderStatus']!='PENDING': return Resp(400,dict(errorCode='DH-906',errorMessage='no leg'))
-                g['price']=json['stopLossPrice'];return Resp(200,{})
+                g['price']=json[dict(STOP_LOSS_LEG='stopLossPrice',TARGET_LEG='targetPrice')[json['legName']]];return Resp(200,{})
             if s.hit('delfail'): return Resp(400,dict(errorCode='DH-906',errorMessage='no'))
             if a[4]=='ENTRY_LEG':
                 if o['orderStatus']=='PENDING': o['orderStatus']='CANCELLED';return Resp(202)
@@ -124,6 +124,11 @@ S={
 'positions list empty for 10 min':World(up,sig((600.3,{}),(690,dict(C,out=420))),nopos=lambda n,t:620<t<630),
 'option under bot SL, bot holds':World(lambda t:336 if t<620 else (255 if t<640 else 255+(t-640)*2),sig((600.3,{}),(700,dict(C,out=375)))),
 'bot dead, price crash':World(lambda t:336 if t<660 else max(20,336-(t-660)*3),sig((600.3,{}),(719,C)),github=lambda n,t:t>640),
+'HOLD: target taken away, sold later by the bot':World(up,sig((600.3,{}),(640,dict(tg_px=None,sl_now=250.)),(800,dict(C,out=535)))),
+'HOLD: new higher target hits at Dhan':World(up,sig((600.3,{}),(640,dict(tg_px=520.,sl_now=290.)),(800,dict(C,out=535)))),
+'HOLD: SL lower than before, then hit, bot dead':World(lambda t:336 if t<660 else max(20,336-(t-660)*3),sig((600.3,{}),(620,dict(sl_now=300.)),(640,dict(tg_px=None,sl_now=230.)),(719,C)),github=lambda n,t:t>650),
+'HOLD in the same minute as BUY':World(up,sig((600.3,dict(tg=None,sl_now=218.)),(800,dict(C,out=535)))),
+'HOLD while target change fails 2 min':World(up,sig((600.3,{}),(640,dict(tg_px=None)),(800,dict(C,out=535))),putfail=lambda n,t:t<642),
 'TEST mode':World(flat,sig((600.3,{}),(640,dict(sl_now=300.)),(690,dict(C,out=336))),mode='TEST'),
 'late signal (bot seen 10 min later)':World(flat,sig((610,{}),(690,dict(C,out=336)))),
 }

@@ -1,4 +1,4 @@
-# AUTO ORDER: bot (GitHub) signal -> Dhan order.  BUY 1 lot with SL + target, move SL, SELL.  Only options are bought; nothing is sold that is not held.
+# AUTO ORDER: bot (GitHub) signal -> Dhan order.  BUY 1 lot with SL + target, move SL / target when the bot moves them (HOLD), SELL.  Only options are bought; nothing is sold that is not held.
 # MODE "TEST": shows in the terminal what it would do, sends no order.   MODE "LIVE": real orders.
 import csv
 import io
@@ -110,6 +110,11 @@ def low(sl):
     return tick(sl - SL_ROOM)
 
 
+def goal(t):
+    """the target price for Dhan; far away when the strategy has none (the bot then says when to sell)"""
+    return tick(t.get("tg_px") or t["o"]["px"] * 2.5)
+
+
 def ended(x):
     """True when the target or the SL of this order has sold"""
     return bool(x) and (x.get("orderStatus") == "CLOSED" or any(g.get("legName") != "ENTRY_LEG" and g.get("orderStatus") == "TRADED" for g in x.get("legDetails") or []))
@@ -171,7 +176,7 @@ def buy(t, tag, sec, qty, first):
         if not e and cash < limit * qty:
             return None, 0, "பணம் பத்தல: ₹" + str(round(cash)) + " இருக்கு, ₹" + str(round(limit * qty)) + " வேணும்"
         d, e = dhan("POST", "/super/orders", dict(correlationId=tag + str(n), transactionType="BUY", exchangeSegment="NSE_FNO", productType="INTRADAY",
-                    orderType="LIMIT", securityId=str(sec), quantity=qty, price=limit, targetPrice=tick(t.get("tg_px") or px * 2.5),
+                    orderType="LIMIT", securityId=str(sec), quantity=qty, price=limit, targetPrice=goal(t),
                     stopLossPrice=low(t.get("sl_now") or t["sl_px"]), trailingJump=0.0))
         oid = (d or {}).get("orderId")
         if e and not unsure(e):
@@ -257,7 +262,7 @@ def start(i, t, mine, opt):
     tag = "b" + now().strftime("%d%m") + i
     key = (str(t["o"].get("exp"))[:10], int(t["o"]["k"]), "CE" if t["side"] > 0 else "PE")
     sec, lot = opt.get(key, (None, 0))
-    m = dict(tag=tag, sec=sec, qty=lot * LOTS, oid=None, sl=t.get("sl_now") or t.get("sl_px"), open=False, tell=0)
+    m = dict(tag=tag, sec=sec, qty=lot * LOTS, oid=None, sl=t.get("sl_now") or t.get("sl_px"), open=False, tell=0)      # no SL / target noted for an order taken over: follow() sets both again
     first = 0
     for n in range(8 if LIVE else 0):
         x, e = super_order(tag + str(n))
@@ -279,10 +284,11 @@ def start(i, t, mine, opt):
         return
     if not LIVE:
         m.update(oid="TEST", open=True)
-        log("TEST: BUY", name(t), "id", sec, "qty", m["qty"], "limit", tick(min(t["o"]["px"] * (1 + TRIES[0][0]), MAX_PRICE)), "SL", low(m["sl"]), "target", tick(t.get("tg_px") or t["o"]["px"] * 2.5))
+        log("TEST: BUY", name(t), "id", sec, "qty", m["qty"], "limit", tick(min(t["o"]["px"] * (1 + TRIES[0][0]), MAX_PRICE)), "SL", low(m["sl"]), "target", goal(t))
+        m.update(STOP_LOSS_LEG=low(m["sl"]), TARGET_LEG=goal(t))
         return
     oid, paid, why = buy(t, tag, sec, m["qty"], first)
-    m.update(oid=oid, open=bool(oid))
+    m.update(oid=oid, open=bool(oid), STOP_LOSS_LEG=low(m["sl"]), TARGET_LEG=goal(t))
     say("✅ Auto BUY " + name(t) + " ₹" + str(round(paid, 1)) if oid else "⚠️ Auto: " + name(t) + " வாங்கல. " + why + ". Dhan app-ல Orders பாருங்க")
 
 
@@ -332,21 +338,28 @@ def follow(t, m):
                 say("✅ Auto: " + name(t) + " " + text)
                 short(t, m)
             return
-    new = t.get("sl_now")
-    if new and abs(new - m["sl"]) >= 0.05:
-        e = dhan("PUT", "/super/orders/" + str(m["oid"]), dict(orderId=str(m["oid"]), legName="STOP_LOSS_LEG", stopLossPrice=low(new), trailingJump=0.0))[1] if LIVE else None
+    m["sl"] = t.get("sl_now") or t["sl_px"]
+    for leg, field, word, px in (("STOP_LOSS_LEG", "stopLossPrice", "SL", low(m["sl"])), ("TARGET_LEG", "targetPrice", "Target", goal(t))):
+        if m.get(leg) == px:
+            continue
+        body = dict(orderId=str(m["oid"]), legName=leg)
+        body[field] = px
+        if leg == "STOP_LOSS_LEG":
+            body["trailingJump"] = 0.0
+        e = dhan("PUT", "/super/orders/" + str(m["oid"]), body)[1] if LIVE else None
         if not e:
-            log("SL", low(m["sl"]), "->", low(new))
-            m["sl"] = new
-            return
+            log(word, m.get(leg), "->", px)
+            m[leg] = px
+            continue
         m["next"] = time.time() + 10
-        if ended(super_order(oid=m["oid"])[0]):
+        x = super_order(oid=m["oid"])[0]
+        if ended(x):
             m["open"] = False
-            say("✅ Auto SELL " + name(t) + ": " + how(super_order(oid=m["oid"])[0]))
+            say("✅ Auto SELL " + name(t) + ": " + how(x))
             return
-        m["tell"] += 1
-        if m["tell"] in (3, 30):
-            say("⚠️ Auto: " + name(t) + " SL மாத்த முடியல (" + e + "). Dhan-ல SL-ஐ ₹" + str(round(low(new))) + "-க்கு மாத்துங்க")
+        m[word] = m.get(word, 0) + 1
+        if m[word] in (3, 30):
+            say("⚠️ Auto: " + name(t) + " " + word + " மாத்த முடியல (" + e + "). Dhan-ல " + word + "-ஐ ₹" + str(round(px)) + "-க்கு மாத்துங்க")
 
 
 def main():

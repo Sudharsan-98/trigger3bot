@@ -5,10 +5,11 @@
 import collections, csv, datetime as dt, gzip, os, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.join(ROOT, "bot"))
-import angel, main, rules, telegram, trades
+import angel, main, rules, store, telegram, trades
 import strategies as X
 import tools as T
 
+store.TOKEN = ""                                          # a test never touches today's state.json
 raw = collections.defaultdict(dict)
 with gzip.open(os.path.join(ROOT, "data", "nifty_one_minute.csv.gz"), "rt") as f:
     for r in list(csv.reader(f))[1:]:
@@ -59,7 +60,7 @@ def period(a, z):
     for day in [d for d in DAYS if a <= d <= z]:
         D = start(day); clk["t"] = clk["t"].replace(hour=15, minute=20); b = BARS[day]; tot = 0.0
         for x in rules.book(D.pdh_trades(b), b, 930, D.ctx):
-            if not x["skip"] and x["state"] == "closed":
+            if not x["skip"] and not x.get("hold") and x["state"] == "closed":
                 v = (.8 * x["pts"] - .026 * (x["t_out"] - x["t_in"])) * 65 - 300; tot += v; setup[main.C.NAMES[x["key"]]].append(v)
         month[day[:7]] += tot
     for k, v in sorted(setup.items(), key=lambda q: -sum(q[1])):

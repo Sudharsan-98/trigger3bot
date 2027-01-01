@@ -50,7 +50,7 @@ def step(D, b, now_min):
         if it["skip"] and it["state"] == "pending":
             continue                                      # not final before the entry candle has opened
         rules.decide(S["dec"], it, upto)
-        if it["skip"]:
+        if it["skip"] or it.get("hold"):                  # hold: joined to the open trade, trades.follow() tells it
             continue
         if it["id"] not in S["tr"]:
             trades.new_signal(it, D.day, now_min)

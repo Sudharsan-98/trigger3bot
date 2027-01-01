@@ -49,10 +49,10 @@ def early_exit(b, it, atr):
 # ================= ஒரு தடவை SKIP / BUY சொன்னா அந்த நாள் முழுக்க அதே தான் =================
 # Angel கடைசி candle-ஐ அடுத்த நிமிஷம் திருத்தும், அப்போ அதே signal வேற மாதிரி தெரியலாம் (24 Dec: SKIP 9:45, BUY 9:46, SKIP 9:48).
 def decide(dec, it, upto):
-    """dec = {signal id: {take, skip, it = the trade as last seen, seen}}; the first decision wins"""
-    d = dec.setdefault(it["id"], dict(take=not it["skip"], skip=it["skip"]))
+    """dec = {signal id: {take, skip, hold, it = the trade as last seen, seen}}; the first decision wins"""
+    d = dec.setdefault(it["id"], dict(take=not it["skip"], skip=it["skip"], hold=it.get("hold")))
     if d["take"]:
-        d.update(it=dict(it), seen=upto)
+        d.update(it=dict(it["parts"][0] if it.get("parts") else it), seen=upto)
 
 def keep_following(d, b):
     """a trade that was entered but is no longer found in the corrected candles: follow it with its last known SL and target"""
@@ -79,10 +79,46 @@ def keep_following(d, b):
     it["state"] = "open"
     return it
 
+# ================= Hold on 2nd Signal =================
+# ஒரு trade open-ல இருக்கும்போது அதே பக்கம் இன்னொரு signal வந்தா: புதுசா வாங்காது, இருக்கிறதை விற்காம வெச்சிருக்கும்.
+# ரெண்டுல கடைசியா எது "வெளிய வா"ன்னு சொல்லுதோ அப்போ தான் விற்கும்.
+def open_at(taken, t):
+    return [x for x in taken if x["t_in"] <= t and (x.get("t_out") is None or t < x["t_out"])]
+
+def hold_with(it, taken):
+    """the open trade that this signal keeps open, or None"""
+    if it["t_in"] >= C.LAST_ENTRY:
+        return None
+    for x in open_at(taken, it["t_in"]):
+        if x["side"] == it["side"] and (x["entry"] - it["entry"]) * it["side"] + abs(it["entry"] - it["sl"]) <= C.HOLD_RISK:
+            return x
+    return None
+
+def stop_now(it):
+    """this signal's own SL at the moment (NIFTY level)"""
+    s, e, t = it["side"], it["entry"], it.get("t_raw") or {}
+    sl = e + s * t["R"] if t.get("lock_m") else e if t.get("be_m") else it["sl"] if it.get("csl") is None else it["csl"]
+    return s * max(s * sl, s * it["sl"])
+
+def hold(x, it):
+    """join signal `it` to the open trade x: x is over only when every part is over"""
+    x.setdefault("parts", [dict(x)]).append(it); it["hold"] = x["id"]; P, s = x["parts"], x["side"]
+    live = [p for p in P if p["state"] != "closed"]
+    for k in ("t_out", "pts", "why", "exit"):
+        x.pop(k, None)
+    if live:
+        tg = [p["tg"] for p in live if p.get("tg")]
+        x.update(state="open", stop=s * min(s * stop_now(p) for p in live), goal=s * max(s * g for g in tg) if len(tg) == len(live) else None,
+                 until=max(live, key=lambda p: X.sell_minute(p["key"], p["t_in"])))
+    else:
+        z = max(P, key=lambda p: p["t_out"])
+        x.update(state="closed", t_out=z["t_out"], why=z.get("why", ""), pts=z["pts"] + s * (z["entry"] - x["entry"]))
+
 # ================= இன்னைக்கு வந்த எல்லா signal, எடுத்தது / விட்டது =================
 def book(pdh_trades, b, upto, ctx, dec=None):
-    """[trade] in time order. it["skip"] = None means it is taken, otherwise the reason. dec: decisions already made today"""
-    atr = ctx["atr"]; items = []; dec = dec or {}
+    """[trade] in time order. it["skip"] = None means it is taken, otherwise the reason. it["hold"] = id of the open trade it was joined to (nothing new is bought).
+    dec: decisions already made today"""
+    atr = ctx["atr"]; items = []; running = dec is not None; dec = dec or {}
     for t in pdh_trades:
         it = dict(id=f"pdh{t['em']}", key="pdh", side=t["side"], t_in=t["em"], t_raw=t, entry=t["e"], sl=t["sl"], R=t["R"], tg=t["t2"],
                   skip=X.pdh_skip(b, t, atr), state="open" if t["open"] else "closed")
@@ -111,12 +147,18 @@ def book(pdh_trades, b, upto, ctx, dec=None):
         if x:
             it.update(state="closed", t_out=x[0], exit=x[1], why=x[2], pts=(x[1] - it["entry"]) * it["side"])
     items.sort(key=lambda x: x["t_in"]); taken = []; before = month_so_far(ctx["day"])
-    entered = [x for x in items if x["id"] in dec and not x["skip"]]
+    entered = [x for x in items if x["id"] in dec and not x["skip"] and not dec[x["id"]].get("hold")]
     for it in items:
         if it["skip"]:
             continue
-        if it["id"] not in dec:                           # an entered trade is never judged again
-            it["skip"] = reason(it, taken, entered, before)
+        if it["id"] in dec:                               # an entered trade is never judged again
+            x = next((x for x in taken if x["id"] == dec[it["id"]].get("hold")), None)
+        else:
+            x = None if running and upto - it["t_in"] > C.LATE_MINUTES else hold_with(it, taken)
+            if not x:
+                it["skip"] = reason(it, taken, entered, before)
+        if x:
+            hold(x, it); continue
         if not it["skip"]:
             taken.append(it)
     return items
@@ -128,8 +170,7 @@ def reason(it, taken, entered, before):
         return "14:00-க்கு மேல புது entry இல்ல"
     if len(taken) >= C.MAX_TRADES:
         return f"இன்று {C.MAX_TRADES} trade முடிஞ்சது"
-    running = [x for x in taken if x["t_in"] <= t and (x.get("t_out") is None or t < x["t_out"])]
-    if len(running) >= C.MAX_OPEN or any(x["t_in"] > t for x in entered):
+    if len(open_at(taken, t)) >= C.MAX_OPEN or any(x["t_in"] > t for x in entered):
         return "ஏற்கனவே ஒரு trade open"
     done = [money(x.get("pts", 0), x["t_out"] - x["t_in"]) for x in taken if x.get("t_out") is not None and x["t_out"] <= t]
     losses = sum(v < 0 for v in done)
